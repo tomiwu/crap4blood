@@ -1,0 +1,10 @@
+namespace sample
+
+test "identity returns its argument" {
+    assert identity(3) == 3
+}
+
+test "classify handles negative and positive numbers" {
+    assert classify(-2) == -1
+    assert classify(2) == 1
+}

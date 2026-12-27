@@ -1,0 +1,27 @@
+# Task
+
+You work on `{{PROJECT}}`, issue #{{ISSUE}}, branch `{{BRANCH}}`. A check failed. Fix the cause so that all checks pass.
+
+## Check output
+
+<!-- inline-start: the check output (run the check again for the full log) -->
+
+```
+{{CHECK_LOG}}
+```
+
+<!-- inline-end -->
+
+# Rules
+
+- Fix the cause. Do not remove or weaken a test. Do not add a file to a lint allow list.
+- Blood has no formatter. Use four spaces for indentation.
+- CRAP failure: split the function into smaller functions and add tests. Do not exclude files from the gate.
+- Run all commands in `.sandcastle/checks.json`. Make one commit that starts with `RALPH: #{{ISSUE}} fix`, in English (ASD-STE100). If no commit has a `## Verification` section yet, add one with the command and its real output.
+- The host pushes and opens the PR. The host squash-merges when all required checks are green. Do not merge from the sandbox. Do not edit `docs/PRD.md`, `.sandcastle/`. Edit `.github/` only when the issue tells you to.
+
+If you find an agent error: Fix this and shift left. What could have caught this before I did? Add that, and show me that it fails without your fix.
+
+When you are done, output:
+
+<promise>COMPLETE</promise>

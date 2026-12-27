@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Repository checks: no secrets, no personal email addresses, correct package layout."""
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+SECRET_PATTERNS = [
+    re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"),
+    re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{32,}"),
+    re.compile(r"\bxai-[A-Za-z0-9]{20,}"),
+    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+]
+EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+ALLOWED_EMAIL = re.compile(r"@(?:example\.(?:com|org|invalid)|users\.noreply\.github\.com)$|@localhost$")
+EFFECTS = re.compile(r"\bstd\.sys\.(?:Fs|Process|Stdio|Env)\b|\bstd\.os\.")
+
+
+def check_text(path, text):
+    errors = []
+    name = Path(path).name
+    if (name == ".env" or name.startswith(".env.")) and name != ".env.example":
+        errors.append(f"{path}: secret file is tracked")
+    if name == "webhook.env":
+        errors.append(f"{path}: secret file is tracked")
+    for pattern in SECRET_PATTERNS:
+        if pattern.search(text):
+            errors.append(f"{path}: contains a token-shaped value")
+    for m in EMAIL.finditer(text):
+        if not ALLOWED_EMAIL.search(m.group(0)):
+            errors.append(f"{path}: contains an email address")
+    if path.startswith("src/") and path.endswith(".blood"):
+        base = Path(path).name
+        is_test = base.endswith("_tests.blood")
+        if not is_test and path != "src/main.blood" and EFFECTS.search(text):
+            errors.append(f"{path}: side effects are allowed only in src/main.blood")
+        if not text.lstrip().startswith("namespace crap4blood") and not re.search(r"^namespace crap4blood\b", text, re.M):
+            errors.append(f"{path}: missing namespace crap4blood")
+    if path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml")):
+        if re.search(r"continue-on-error:\s*true", text):
+            errors.append(f"{path}: continue-on-error is not allowed")
+        if re.search(r"hashFiles\(", text):
+            errors.append(f"{path}: conditional steps based on file existence are not allowed")
+    return errors
+
+
+def main():
+    out = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=ROOT, check=True, stdout=subprocess.PIPE,
+    ).stdout
+    errors = []
+    for raw in sorted(set(out.split(b"\0"))):
+        if not raw:
+            continue
+        path = raw.decode()
+        p = ROOT / path
+        if not p.is_file() or p.is_symlink():
+            continue
+        try:
+            text = p.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        errors.extend(check_text(path, text))
+    for e in errors:
+        print(e, file=sys.stderr)
+    if errors:
+        return 1
+    print("repository checks: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

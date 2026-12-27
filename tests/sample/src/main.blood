@@ -1,0 +1,27 @@
+namespace sample
+
+pub fn identity(n: i64) -> i64 {
+    n
+}
+
+pub fn classify(n: i64) -> i64 {
+    if n < 0 {
+        -1
+    } else {
+        1
+    }
+}
+
+pub fn untested(a: bool, b: bool, c: bool) -> i64 {
+    if a && b {
+        1
+    } else if c {
+        2
+    } else {
+        3
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("sample { text }\n")?
+}

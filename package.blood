@@ -1,0 +1,7 @@
+Package {
+    name: "crap4blood"
+    version: "0.1.0"
+    entry: "crap4blood.main"
+    src: "src"
+    toolchain: "0.0.25"
+}

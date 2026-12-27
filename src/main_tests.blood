@@ -1,0 +1,5 @@
+namespace crap4blood
+
+test "reports the version" {
+    assert version_text() == "crap4blood 0.1.0\n"
+}

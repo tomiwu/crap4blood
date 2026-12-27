@@ -1,0 +1,10 @@
+{
+  "setup": "true",
+  "checks": [
+    [
+      "precommit",
+      "bash scripts/precommit.sh"
+    ]
+  ],
+  "earlyHostCheck": ""
+}

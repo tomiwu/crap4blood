@@ -1,0 +1,55 @@
+# Sandcastle image for crap4blood (tag: localhost/sandcastle:crap4blood).
+# Contains every CI tool. GATE=github: GitHub Actions is the merge gate.
+FROM docker.io/library/node:22-trixie-slim
+
+RUN apt-get -o Acquire::Retries=5 update && apt-get install -y --no-install-recommends \
+    git curl jq ca-certificates python3 build-essential clang lld procps \
+  && rm -rf /var/lib/apt/lists/* \
+  && clang --version
+
+# GitHub CLI
+RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+    | dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg \
+  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+    > /etc/apt/sources.list.d/github-cli.list \
+  && apt-get -o Acquire::Retries=5 update && apt-get install -y --no-install-recommends gh \
+  && rm -rf /var/lib/apt/lists/*
+
+ARG CLAUDE_CODE_VERSION=2.1.358
+RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache clean --force
+
+# Blood 0.0.25, verified against the release checksums.
+ARG BLOOD_VERSION=0.0.25
+ARG BLOOD_SHA256_X86_64=0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+ARG BLOOD_SHA256_ARM64=68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249
+RUN set -eu; \
+    case "$(uname -m)" in \
+      x86_64) arch=x86_64; sum="$BLOOD_SHA256_X86_64" ;; \
+      aarch64) arch=arm64; sum="$BLOOD_SHA256_ARM64" ;; \
+      *) echo "unsupported architecture" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /opt/blood; \
+    curl -fsSL -o /tmp/blood.tar.gz "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/blood-${BLOOD_VERSION}-linux-${arch}.tar.gz"; \
+    echo "$sum  /tmp/blood.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/blood.tar.gz -C /opt/blood; \
+    rm /tmp/blood.tar.gz; \
+    ln -s /opt/blood/blood /usr/local/bin/blood; \
+    ln -s /opt/blood/blood-dev /usr/local/bin/blood-dev; \
+    blood --version
+
+COPY scripts/install-bloodwork.sh /tmp/install-bloodwork.sh
+RUN bash /tmp/install-bloodwork.sh /usr/local/bin && rm /tmp/install-bloodwork.sh && rm -rf /root/.cache
+
+ARG AGENT_UID=1000
+ARG AGENT_GID=1000
+RUN groupmod -o -g $AGENT_GID node && usermod -o -u $AGENT_UID -g $AGENT_GID -d /home/agent -m -l agent node \
+  && chmod -R a+rwX /home/agent && chmod 1777 /tmp
+USER ${AGENT_UID}:${AGENT_GID}
+WORKDIR /home/agent
+ENV HOME=/home/agent
+ENV PATH=/home/agent/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Cursor CLI (local fallback when Claude reaches a limit). Never Cursor cloud agents.
+RUN curl -fsSL https://cursor.com/install | bash && /home/agent/.local/bin/agent --version
+
+ENTRYPOINT ["sleep", "infinity"]

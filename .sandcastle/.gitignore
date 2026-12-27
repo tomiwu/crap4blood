@@ -1,0 +1,6 @@
+.env
+logs/
+context/
+node_modules/
+worktrees
+worktrees/
