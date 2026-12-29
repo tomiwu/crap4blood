@@ -51,8 +51,6 @@ jobs:
         run: blood test
       - name: Test the sample package
         run: (cd tests/sample && blood test)
-      - name: Test the bootstrap CRAP gate
-        run: python3 scripts/bootstrap_crap_test.py
       - name: Test the repository checks
         run: python3 scripts/check_repo_test.py
       - name: Test the Clang check

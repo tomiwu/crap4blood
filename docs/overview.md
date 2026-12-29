@@ -23,4 +23,4 @@ The main package loads only `src/`. `tests/sample/` is a separate package. Run i
 
 ## Repository gate
 
-`scripts/self-crap.sh` is the CRAP gate for this repository. At the start, it runs the temporary `scripts/bootstrap_crap.py`. After crap4blood is complete, the script runs the crap4blood binary on this repository.
+`scripts/self-crap.sh` is the CRAP gate for this repository. It builds crap4blood into a temporary directory and runs the binary on this repository with threshold 6. The script fails when the binary fails or when the report has no functions. It needs `blood`, Clang and `bloodwork` on `PATH`. The CI job `crap` runs the script. See [ADR 0004](adr/0004-crap4blood-checks-itself.md).

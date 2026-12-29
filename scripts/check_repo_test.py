@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_repo import ROOT, check_e2e_wiring, check_fixtures, check_text, job_text
+from check_repo import ROOT, check_e2e_wiring, check_fixtures, check_self_crap, check_text, job_text
 
 CI = ".github/workflows/ci.yml"
 CI_TEXT = (ROOT / CI).read_text(encoding="utf-8")
@@ -43,6 +43,12 @@ class CheckRepoTest(unittest.TestCase):
         self.assertTrue(check_fixtures(e2e, set()))
         self.assertEqual(check_fixtures(e2e, {"tests/fixtures/a.lcov"}), [])
 
+    def test_self_crap_runs_the_crap4blood_binary(self):
+        script = (ROOT / "scripts/self-crap.sh").read_text(encoding="utf-8")
+        self.assertEqual(check_self_crap(script, set()), [])
+        self.assertTrue(check_self_crap('exec python3 scripts/other.py\n', set()))
+        self.assertTrue(check_self_crap(script + "python3 x\n", set()))
+        self.assertTrue(check_self_crap(script, {"scripts/bootstrap_crap.py"}))
 
     def test_e2e_scripts_must_run_in_precommit_and_ci(self):
         pre = "bash scripts/e2e.sh x\nbash scripts/e2e-bloodwork.sh x\n"

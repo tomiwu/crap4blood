@@ -12,5 +12,5 @@
 | bloodwork | An external MIT tool that measures line coverage of Blood tests. |
 | Range | The first and last source line of a function, inclusive. Lines start at 1. |
 | Threshold | The score at which a unit fails. Default: 6. |
-| Bootstrap gate | The temporary Python CRAP gate that checks this repository until crap4blood can check itself. |
+| Self-check | The CRAP gate of this repository. `scripts/self-crap.sh` builds crap4blood and runs it on this repository. |
 | Sandcastle | The local loop that implements GitHub issues in containers. |

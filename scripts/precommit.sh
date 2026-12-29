@@ -20,7 +20,6 @@ python3 scripts/check_repo.py
 step "test"
 blood test
 (cd tests/sample && blood test)
-python3 scripts/bootstrap_crap_test.py
 python3 scripts/check_repo_test.py
 python3 scripts/require_clang_test.py
 
