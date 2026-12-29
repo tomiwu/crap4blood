@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Print the Clang version. Fail when Clang is older than the required major version.
+# Print the Clang version. Fail when Clang is older than 16 or the version is not a number.
 set -euo pipefail
-MIN_MAJOR="${1:-16}"
 clang --version
-major="$(clang -dumpversion | cut -d. -f1)"
-if [ "$major" -lt "$MIN_MAJOR" ]; then
-  echo "Clang $major is older than Clang $MIN_MAJOR." >&2
+version="$(clang -dumpversion)"
+if ! [[ "$version" =~ ^([0-9]+) ]] || [ "${BASH_REMATCH[1]}" -lt 16 ]; then
+  echo "Clang 16 or later is necessary. Found: '$version'." >&2
   exit 1
 fi

@@ -26,6 +26,12 @@ REQUIRED_WORKFLOW_LINES = [
     "  workflow_dispatch:\n",
     "  pull_request:\n",
 ]
+STEPS_IN_EVERY_JOB = [
+    "uses: actions/checkout@v7",
+    "uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25",
+    "run: sudo apt-get update && sudo apt-get install -y clang lld",
+    "run: bash scripts/require-clang.sh",
+]
 
 
 def check_workflow(path, text):
@@ -37,11 +43,11 @@ def check_workflow(path, text):
         if line not in text:
             errors.append(f"{path}: missing {line.strip()!r}")
     jobs = len(re.findall(r"^    runs-on: ubuntu-24\.04$", text, re.M))
-    for action in ("actions/checkout@v7", "anomalyco/blood/.github/actions/setup-blood@v0.0.25"):
-        if text.count(f"uses: {action}") != jobs:
-            errors.append(f"{path}: every job must use {action}")
     if jobs != len(REQUIRED_JOBS):
         errors.append(f"{path}: every job must run on ubuntu-24.04")
+    for step in STEPS_IN_EVERY_JOB:
+        if text.count(step) != jobs:
+            errors.append(f"{path}: every job must have the step {step!r}")
     if re.search(r"^\s*(?:- )?if:|\|\| true|\bsecrets\.", text, re.M):
         errors.append(f"{path}: conditional steps, '|| true' and secrets are not allowed")
     return errors

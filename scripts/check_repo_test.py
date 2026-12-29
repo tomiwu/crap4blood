@@ -3,10 +3,11 @@ import sys
 import unittest
 from pathlib import Path
 
-CI = ".github/workflows/ci.yml"
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_repo import check_text
+from check_repo import ROOT, check_text
+
+CI = ".github/workflows/ci.yml"
+CI_TEXT = (ROOT / CI).read_text(encoding="utf-8")
 
 
 class CheckRepoTest(unittest.TestCase):
@@ -16,23 +17,26 @@ class CheckRepoTest(unittest.TestCase):
         self.assertTrue(check_text(".sandcastle/.env", ""))
         self.assertTrue(check_text("a.md", "person" + "@" + "mail.test"))
         self.assertTrue(check_text("src/score.blood", "namespace crap4blood\nstd.sys.Fs.read_text(p)"))
-        self.assertTrue(check_text(".github/workflows/ci.yml", "continue-on-error: true"))
+        self.assertTrue(check_text(CI, "continue-on-error: true"))
 
     def test_accepts_clean_files(self):
         self.assertEqual(check_text("src/main.blood", "namespace crap4blood\nstd.sys.Fs.read_text(p)"), [])
         self.assertEqual(check_text(".sandcastle/.env.example", "GH_PAT_CRAP4BLOOD="), [])
 
     def test_ci_workflow_is_complete(self):
-        text = (Path(__file__).resolve().parent.parent / CI).read_text(encoding="utf-8")
-        self.assertEqual(check_text(CI, text), [])
+        self.assertEqual(check_text(CI, CI_TEXT), [])
 
     def test_ci_workflow_violations(self):
-        text = (Path(__file__).resolve().parent.parent / CI).read_text(encoding="utf-8")
-        self.assertTrue(check_text(CI, text.replace("  crap:\n", "  other:\n")))
-        self.assertTrue(check_text(CI, text.replace("checkout@v7", "checkout@v6")))
-        self.assertTrue(check_text(CI, text.replace("permissions:\n  contents: read\n", "")))
-        self.assertTrue(check_text(CI, text.replace("    steps:\n", "    steps:\n      - if: always()\n", 1)))
-        self.assertTrue(check_text(CI, text.replace("blood lint", "blood lint || true")))
+        for old, new in [
+            ("  crap:\n", "  other:\n"),
+            ("checkout@v7", "checkout@v6"),
+            ("permissions:\n  contents: read\n", ""),
+            ("    steps:\n", "    steps:\n      - if: always()\n"),
+            ("blood lint", "blood lint || true"),
+            ("        run: bash scripts/require-clang.sh\n", ""),
+        ]:
+            with self.subTest(old=old):
+                self.assertTrue(check_text(CI, CI_TEXT.replace(old, new, 1)))
 
 
 if __name__ == "__main__":

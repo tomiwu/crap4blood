@@ -18,7 +18,7 @@ jobs:
       - name: Install Clang and lld
         run: sudo apt-get update && sudo apt-get install -y clang lld
       - name: Require Clang 16 or later
-        run: bash scripts/require-clang.sh 16
+        run: bash scripts/require-clang.sh
       - name: Check the package
         run: blood check
       - name: Check the sample package
@@ -32,7 +32,7 @@ jobs:
       - name: Install Clang and lld
         run: sudo apt-get update && sudo apt-get install -y clang lld
       - name: Require Clang 16 or later
-        run: bash scripts/require-clang.sh 16
+        run: bash scripts/require-clang.sh
       - name: Lint the package
         run: blood lint
       - name: Check the repository
@@ -46,7 +46,7 @@ jobs:
       - name: Install Clang and lld
         run: sudo apt-get update && sudo apt-get install -y clang lld
       - name: Require Clang 16 or later
-        run: bash scripts/require-clang.sh 16
+        run: bash scripts/require-clang.sh
       - name: Test the package
         run: blood test
       - name: Test the sample package
@@ -55,6 +55,8 @@ jobs:
         run: python3 scripts/bootstrap_crap_test.py
       - name: Test the repository checks
         run: python3 scripts/check_repo_test.py
+      - name: Test the Clang check
+        run: python3 scripts/require_clang_test.py
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -71,7 +73,7 @@ jobs:
       - name: Install Clang and lld
         run: sudo apt-get update && sudo apt-get install -y clang lld
       - name: Require Clang 16 or later
-        run: bash scripts/require-clang.sh 16
+        run: bash scripts/require-clang.sh
       - name: Build the release binary
         run: blood build crap4blood.main --release -o "$RUNNER_TEMP/crap4blood"
       - name: Run the binary
@@ -86,7 +88,7 @@ jobs:
       - name: Install Clang and lld
         run: sudo apt-get update && sudo apt-get install -y clang lld
       - name: Require Clang 16 or later
-        run: bash scripts/require-clang.sh 16
+        run: bash scripts/require-clang.sh
       - name: Install bloodwork
         run: |
           bash scripts/install-bloodwork.sh "$RUNNER_TEMP/bin"
