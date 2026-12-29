@@ -77,3 +77,29 @@ test "analyze fails when the source is missing" {
     let r = try analyze(defs, nosrc, none)
     assert r is .Err(e) && "$e" == "RangeError.NoSource { file: src/a.blood }"
 }
+
+test "analyze names the function that has no range" {
+    let defs: Vec<Def> = [src_def("p.missing", 1)]
+    let none: Vec<Hit> = []
+    let r = try analyze(defs, source(), none)
+    assert r is .Err(e) && "$e" == "RangeError.NotFound { name: p.missing }"
+}
+
+test "analyze fails when two functions have the same declared name" {
+    let text = "namespace p\n\npub fn f() -> u8 {\n    1\n}\n\npub fn f() -> u8 {\n    2\n}\n"
+    let defs: Vec<Def> = [src_def("p.f", 1)]
+    let none: Vec<Hit> = []
+    let r = try analyze(defs, [Source { file: "src/a.blood", text }], none)
+    assert r is .Err(e) && "$e" == "RangeError.Ambiguous { name: p.f }"
+}
+
+test "analyze scores a method by its declared type and name" {
+    let text = "namespace p\n\npub fn Counter.step(c: Counter) -> u8 {\n    1\n}\n\npub fn step() -> u8 {\n    2\n}\n"
+    let defs: Vec<Def> = [src_def("p.Counter.step", 1), src_def("p.step", 1)]
+    let hits: Vec<Hit> = [a_hit(4, 1), a_hit(8, 0)]
+    let rows = analyze(defs, [Source { file: "src/a.blood", text }], hits)?
+    assert rows[0].start == 3
+    assert rows[0].cov == 1.0
+    assert rows[1].start == 7
+    assert rows[1].cov == 0.0
+}

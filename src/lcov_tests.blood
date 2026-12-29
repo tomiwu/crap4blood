@@ -28,6 +28,33 @@ test "normalizes absolute and relative paths" {
     assert normalize_path("/other/a.blood", "/p") == "/other/a.blood"
 }
 
+test "normalizes backslashes and dot segments" {
+    assert normalize_path("src\\a.blood", "/p") == "src/a.blood"
+    assert normalize_path(".\\src\\a.blood", "/p") == "src/a.blood"
+    assert normalize_path("/p/src/./x/../a.blood", "/p") == "src/a.blood"
+    assert normalize_path("src//a.blood", "/p") == "src/a.blood"
+}
+
+test "a path matches only when it is inside the root" {
+    assert normalize_path("/p/../q/a.blood", "/p") == "/q/a.blood"
+    assert normalize_path("/pq/a.blood", "/p") == "/pq/a.blood"
+    assert normalize_path("../a.blood", "/p") == "../a.blood"
+    assert normalize_path("/p/a.blood", "/") == "p/a.blood"
+    assert normalize_path("/a.blood", "/") == "a.blood"
+}
+
+test "accepts CRLF line endings" {
+    let hits = parse_lcov("SF:a\r\nDA:1,2\r\nDA:2,0,xyz\r\nend_of_record\r\n", "/p")?
+    assert hits.len() == 2
+    assert hits[0].file == "a"
+    assert hits[1].hits == 0
+}
+
+test "ignores every other record type" {
+    let text = "TN:t\nVER:1\nSF:a\nFN:1,f\nFNDA:2,f\nFNF:1\nFNH:1\nBRDA:1,0,0,1\nBRF:1\nBRH:1\nDA:1,1\nLF:1\nLH:1\nend_of_record\n"
+    assert parse_lcov(text, "/p")?.len() == 1
+}
+
 test "records of two files" {
     let hits = parse_lcov("SF:/p/a\nDA:1,1\nend_of_record\nSF:b\nDA:2,0\nend_of_record\n", "/p")?
     assert hits.len() == 2

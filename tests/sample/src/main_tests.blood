@@ -8,3 +8,11 @@ test "classify handles negative and positive numbers" {
     assert classify(-2) == -1
     assert classify(2) == 1
 }
+
+test "the counter steps by one" {
+    assert Counter.step(Counter { n: 4 }) == 5
+}
+
+test "literals joins the parts" {
+    assert literals(7) == "14 1 } 7 123 }"
+}

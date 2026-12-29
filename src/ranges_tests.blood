@@ -18,7 +18,11 @@ fn texts(src: str) -> Vec<str> {
 }
 
 fn range(name: str, start: u64, end: u64) -> FnRange {
-    FnRange { name: name.clone(), start, end }
+    FnRange { name: name.clone(), start, end, inner: [] }
+}
+
+fn range_with(name: str, start: u64, end: u64, inner: Vec<Span>) -> FnRange {
+    FnRange { name: name.clone(), start, end, inner: inner.clone() }
 }
 
 test "tokens drop comments and spaces and keep lines" {
@@ -69,6 +73,41 @@ test "unterminated literals are errors" {
     assert fails_to_scan("fn a() { '}")
 }
 
+test "interpolated strings can hold strings, braces and comments" {
+    let src = r#"fn f() -> str {
+    let a = "x ${g("}")} }"
+    let b = "${ // }
+ 1 }"
+    a
+}
+"#
+    assert ranges_of(src) == [range("f", 1, 6)]
+}
+
+test "interpolation in a block string and the dollar escape" {
+    let src = r#"fn f() -> str {
+    let a = """
+    t ${g("}")}
+    """
+    let b = "$${"
+    b
+}
+"#
+    assert ranges_of(src) == [range("f", 1, 7)]
+}
+
+test "a byte string has no interpolation" {
+    assert ranges_of(r#"fn f() {
+    let a = b"${"
+}
+"#) == [range("f", 1, 3)]
+}
+
+test "an unterminated interpolation is an error" {
+    assert fails_to_scan(r#"fn a() { "x ${ }"#)
+    assert fails_to_scan(r#"fn a() { "x ${ "}" }"#)
+}
+
 test "finds functions, methods and generic functions" {
     let src = "namespace n\n\npub fn first() -> u8 {\n    1\n}\n\npub fn Point.area(p: Point) -> u8 {\n    2\n}\n\nfn id<T>(x: T) -> T { x }\n"
     let r = ranges_of(src)
@@ -98,6 +137,58 @@ test "declarations without a body and function types are skipped" {
 test "a declaration at the end of the file or without parameters is skipped" {
     assert ranges_of("fn f(x: u8)") == []
     assert ranges_of("fn name\nfn g() {\n}\n") == [range("g", 2, 3)]
+}
+
+test "a declaration without a body does not take the next body" {
+    assert ranges_of("fn a(x: u8) -> u8\nfn b() {\n}\n") == [range("b", 2, 3)]
+}
+
+test "a function type in the result is not a declaration" {
+    let src = "fn make() -> fn(u8) -> u8 {\n    id\n}\n"
+    assert ranges_of(src) == [range("make", 1, 3)]
+}
+
+test "a method with a type name and generic parameters" {
+    let src = r#"pub fn Counter.step(c: Counter) -> u64 {
+    c.n + 1
+}
+
+pub fn Pair.map<T>(p: Pair, f: T -> T) -> T {
+    f(p.a)
+}
+"#
+    assert ranges_of(src) == [range("Counter.step", 1, 3), range("Pair.map", 5, 7)]
+}
+
+test "raw identifiers lose the r# prefix" {
+    let src = "fn r#loop() {\n}\nfn Counter.r#loop() {\n}\n"
+    assert ranges_of(src) == [range("loop", 1, 2), range("Counter.loop", 3, 4)]
+}
+
+test "functions inside impl and trait blocks are not units" {
+    let src = r#"trait T {
+    fn area(x: u8) -> u8
+    fn name(x: u8) -> u8 { x }
+}
+impl T for S {
+    fn area(x: u8) -> u8 {
+        x
+    }
+}
+fn area() {
+}
+"#
+    assert ranges_of(src) == [range("area", 10, 11)]
+}
+
+test "an impl word without a block does not hide the next function" {
+    assert ranges_of("fn a() {\n}\nimpl") == [range("a", 1, 2)]
+}
+
+test "a nested function is a separate unit and its lines leave the outer function" {
+    let src = "fn outer() {\n    fn inner() {\n        1\n    }\n    2\n}\nfn last() {\n}\n"
+    let want = [range_with("outer", 1, 6, [Span { start: 2, end: 4 }]), range("inner", 2, 4), range("last", 7, 8)]
+    assert ranges_of(src) == want
 }
 
 test "a line comment on the last line has no newline" {
@@ -147,6 +238,27 @@ test "duplicate records for a line add up" {
     let c = function_cov(hits, "a", r)
     assert c.measured == 2
     assert c.covered == 1
+}
+
+test "lines of a nested function do not count for the outer function" {
+    let outer = range_with("outer", 1, 6, [Span { start: 2, end: 4 }])
+    let hits: Vec<Hit> = [hit("a", 1, 1), hit("a", 3, 0), hit("a", 5, 0), hit("a", 6, 1)]
+    let c = function_cov(hits, "a", outer)
+    assert c.measured == 3
+    assert c.covered == 2
+    assert function_cov(hits, "a", range("inner", 2, 4)).measured == 1
+}
+
+test "path spellings that name one file merge their records" {
+    let text = "SF:/p/src/a\nDA:1,0\nend_of_record\nSF:./src/a\nDA:1,2\nend_of_record\nSF:src\\a\nDA:2,1\nend_of_record\n"
+    let c = function_cov(parse_lcov(text, "/p")?, "src/a", range("f", 1, 2))
+    assert c.measured == 2
+    assert c.covered == 2
+}
+
+test "a path with the same file name in another directory does not match" {
+    let text = "SF:/p/other/a\nDA:1,1\nend_of_record\nSF:/q/src/a\nDA:1,1\nend_of_record\n"
+    assert function_cov(parse_lcov(text, "/p")?, "src/a", range("f", 1, 2)).measured == 0
 }
 
 test "a function without coverage data has coverage 0" {

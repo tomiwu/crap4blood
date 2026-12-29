@@ -13,11 +13,16 @@ pub struct Hit {
     hits: u64
 }
 
-// Make a path relative to the project root and remove `.` and `..` parts.
+priv fn root_prefix(root: str) -> str {
+    if root.ends_with("/") { root.clone() } else { "$root/" }
+}
+
+// Make a path relative to the project root. A backslash is a separator. The `.` and `..` parts go first, so
+// `/root/../other/a` stays outside the root. A path outside the root stays as it is.
 pub fn normalize_path(path: str, root: str) -> str {
-    let prefix = "$root/"
-    let rel = if path.starts_with(prefix) { path[prefix.len()..path.len()].clone() } else { path.clone() }
-    std.path.normalize(rel)
+    let clean = std.path.normalize(path.replace("\\", "/"))
+    let prefix = root_prefix(root)
+    if clean.starts_with(prefix) { clean[prefix.len()..clean.len()].clone() } else { clean }
 }
 
 priv fn parse_count(text: str, number: u64) -> u64 fails { LcovError } {

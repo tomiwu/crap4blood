@@ -22,6 +22,25 @@ pub fn untested(a: bool, b: bool, c: bool) -> i64 {
     }
 }
 
+pub struct Counter {
+    n: i64
+}
+
+// A method. `blood map` names it `sample.Counter.step`.
+pub fn Counter.step(c: Counter) -> i64 {
+    c.n + 1
+}
+
+// Braces and `fn` in comments and literals must not change the range. fn fake() {
+pub fn literals(n: i64) -> str {
+    let raw = r#"} fn fake() { "#
+    let bytes = b"}"
+    let open: u8 = '{'
+    let text = "${raw.len()} ${bytes.len()} ${"}"} ${n} ${open} }"
+    // } fn other() {
+    text
+}
+
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("sample { text }\n")?
 }

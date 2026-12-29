@@ -100,6 +100,14 @@ fn report_fails(json: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     r.is_err()
 }
 
+test "report rejects an ambiguous function range" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        setup_project()?
+        std.sys.write_text("/p/src/a.blood", "${source_text()}\npub fn f() -> u8 {\n    2\n}\n")?
+        assert report_fails(outline_json())
+    }
+}
+
 test "report rejects bad outline JSON, no functions and a missing source" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         setup_project()?
