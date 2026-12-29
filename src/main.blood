@@ -11,13 +11,15 @@ pub struct CliError {
 pub enum Cli {
     Help
     Version
-    Run { project: str, lcov: str }
+    Run { project: str, lcov: str, threshold: f64, json: bool }
 }
 
 priv struct Opts {
     project: str
     lcov: str
     has_project: bool
+    threshold: f64
+    json: bool
 }
 
 pub fn version_text() -> str {
@@ -25,7 +27,7 @@ pub fn version_text() -> str {
 }
 
 pub fn usage_text() -> str {
-    "usage: crap4blood [PROJECT] --lcov FILE\n       crap4blood --help\n       crap4blood --version\n"
+    "usage: crap4blood [PROJECT] --lcov FILE [--threshold N] [--json]\n       crap4blood --help\n       crap4blood --version\n"
 }
 
 priv fn usage_error(message: str) -> CliError {
@@ -37,6 +39,15 @@ priv fn take_lcov(mut o: Opts, args: Vec<str>, i: u64) -> u64 fails { CliError }
         fail usage_error("--lcov needs a file")
     }
     o.lcov = args[i + 1].clone()
+    i + 2
+}
+
+priv fn take_threshold(mut o: Opts, args: Vec<str>, i: u64) -> u64 fails { CliError } {
+    if i + 1 >= args.len() {
+        fail usage_error("--threshold needs a number")
+    }
+    let text = args[i + 1].clone()
+    o.threshold = try { parse_threshold(text)? } catch { _ => fail usage_error("--threshold needs a positive finite number, not: $text") }
     i + 2
 }
 
@@ -54,6 +65,13 @@ priv fn take(mut o: Opts, args: Vec<str>, i: u64) -> u64 fails { CliError } {
     if arg == "--lcov" {
         return take_lcov(mut o, args, i)?
     }
+    if arg == "--threshold" {
+        return take_threshold(mut o, args, i)?
+    }
+    if arg == "--json" {
+        o.json = true
+        return i + 1
+    }
     if arg.starts_with("-") {
         fail usage_error("unknown option: $arg")
     }
@@ -62,7 +80,7 @@ priv fn take(mut o: Opts, args: Vec<str>, i: u64) -> u64 fails { CliError } {
 }
 
 priv fn parse_run(args: Vec<str>) -> Cli fails { CliError } {
-    let o = Opts { project: ".", lcov: "", has_project: false }
+    let o = Opts { project: ".", lcov: "", has_project: false, threshold: default_threshold(), json: false }
     let i = 0u64
     while i < args.len() {
         i = take(mut o, args, i)?
@@ -70,7 +88,7 @@ priv fn parse_run(args: Vec<str>) -> Cli fails { CliError } {
     if o.lcov.is_empty() {
         fail usage_error("--lcov FILE is required")
     }
-    .Run { project: o.project.clone(), lcov: o.lcov.clone() }
+    .Run { project: o.project.clone(), lcov: o.lcov.clone(), threshold: o.threshold, json: o.json }
 }
 
 // Read the arguments after the program name.
@@ -164,15 +182,20 @@ priv fn exit_code(rows: Vec<Scored>, threshold: f64) -> u8 {
     if count_failures(rows, threshold) > 0 { 1 } else { 0 }
 }
 
-// Analyze the project from the outline JSON and the LCOV hits. Print the table. Return the exit code.
-pub fn report(project: str, dir: str, json: str, hits: Vec<Hit>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
-    let defs = load_defs(project, dir, json)?
+priv fn render(rows: Vec<Scored>, threshold: f64, as_json: bool) -> str {
+    if as_json { render_json(rows, threshold) } else { render_table(rows, threshold) }
+}
+
+// Analyze the project from the outline JSON and the LCOV hits. Print the table, or JSON when `as_json` is true.
+// Return the exit code. It is the same for both formats.
+pub fn report(project: str, dir: str, outline: str, hits: Vec<Hit>, threshold: f64, as_json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    let defs = load_defs(project, dir, outline)?
     if defs.is_empty() {
         fail CliError { message: "no functions found in $project" }
     }
     let rows = score_all(defs, load_sources(project, defs)?, hits)?
-    emit(render_table(rows, default_threshold()))?
-    exit_code(rows, default_threshold())
+    emit(render(rows, threshold, as_json))?
+    exit_code(rows, threshold)
 }
 
 // The absolute path of the project. LCOV files can have absolute paths.
@@ -181,10 +204,10 @@ priv fn absolute_root(project: str) -> str needs { std.sys.Env } fails { CliErro
     std.path.normalize(std.path.join(pwd, project))
 }
 
-priv fn analyze_project(project: str, lcov: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
+priv fn analyze_project(project: str, lcov: str, threshold: f64, as_json: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
     let hits = load_hits(lcov, absolute_root(project)?)?
     let dir = source_dir(read_text("$project/package.blood")?)
-    report(project, dir, map_text(run_map(project, dir))?, hits)?
+    report(project, dir, map_text(run_map(project, dir))?, hits, threshold, as_json)?
 }
 
 // Run the command that the arguments ask for. Return the exit code.
@@ -192,7 +215,7 @@ pub fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     match parse_args(args)? {
         .Help => { emit(usage_text())?; 0 },
         .Version => { emit(version_text())?; 0 },
-        .Run { project, lcov } => analyze_project(project, lcov)?,
+        .Run { project, lcov, threshold, json } => analyze_project(project, lcov, threshold, json)?,
     }
 }
 

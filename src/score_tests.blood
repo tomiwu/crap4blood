@@ -24,9 +24,9 @@ test "default threshold is 6" {
 
 test "counts the failing rows" {
     let rows: Vec<Scored> = []
-    rows.push(Scored { file: "a", start: 1, name: "a.f", cc: 1, cov: 1.0, crap: 1.0 })
-    rows.push(Scored { file: "a", start: 5, name: "a.g", cc: 3, cov: 0.0, crap: 12.0 })
-    rows.push(Scored { file: "a", start: 9, name: "a.h", cc: 6, cov: 1.0, crap: 6.0 })
+    rows.push(Scored { name: "a.f", file: "a", start: 1, end: 2, cc: 1, coverage: 1.0, crap: 1.0 })
+    rows.push(Scored { name: "a.g", file: "a", start: 5, end: 6, cc: 3, coverage: 0.0, crap: 12.0 })
+    rows.push(Scored { name: "a.h", file: "a", start: 9, end: 10, cc: 6, coverage: 1.0, crap: 6.0 })
     assert count_failures(rows, 6.0) == 2
 }
 
@@ -52,14 +52,14 @@ test "analyze scores each function from its coverage" {
     assert rows[0].start == 3
     assert rows[0].crap == 1.0
     assert rows[1].start == 7
-    assert rows[1].cov == 2.0 / 3.0
+    assert rows[1].coverage == 2.0 / 3.0
 }
 
 test "analyze gives coverage 0 without coverage data" {
     let defs: Vec<Def> = [src_def("p.g", 2)]
     let none: Vec<Hit> = []
     let rows = analyze(defs, source(), none)?
-    assert rows[0].cov == 0.0
+    assert rows[0].coverage == 0.0
     assert rows[0].crap == 6.0
 }
 
@@ -99,7 +99,43 @@ test "analyze scores a method by its declared type and name" {
     let hits: Vec<Hit> = [a_hit(4, 1), a_hit(8, 0)]
     let rows = analyze(defs, [Source { file: "src/a.blood", text }], hits)?
     assert rows[0].start == 3
-    assert rows[0].cov == 1.0
+    assert rows[0].coverage == 1.0
     assert rows[1].start == 7
-    assert rows[1].cov == 0.0
+    assert rows[1].coverage == 0.0
+}
+
+fn threshold_fails(text: str) -> bool {
+    let r = try parse_threshold(text)
+    r.is_err()
+}
+
+test "parse_threshold accepts positive finite numbers" {
+    assert parse_threshold("6")? == 6.0
+    assert parse_threshold("5.5")? == 5.5
+    assert parse_threshold("0.001")? == 0.001
+    assert parse_threshold("1e2")? == 100.0
+    assert parse_threshold("1000000")? == 1000000.0
+}
+
+test "parse_threshold rejects other values" {
+    assert threshold_fails("")
+    assert threshold_fails("abc")
+    assert threshold_fails("6x")
+    assert threshold_fails("0")
+    assert threshold_fails("0.0")
+    assert threshold_fails("-1")
+    assert threshold_fails("nan")
+    assert threshold_fails("NaN")
+    assert threshold_fails("inf")
+    assert threshold_fails("-inf")
+    assert threshold_fails("infinity")
+    assert threshold_fails("1e999")
+    assert threshold_fails(" 6")
+}
+
+test "a score equal to a parsed threshold fails and a lower score passes" {
+    let t = parse_threshold("12.5")?
+    assert exceeds(crap_score(5, 1.0) + 7.5, t)
+    assert exceeds(12.5, t)
+    assert !exceeds(12.499999999, t)
 }

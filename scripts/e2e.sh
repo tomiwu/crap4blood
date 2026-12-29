@@ -65,6 +65,25 @@ expect_exit 1 "LCOV path of another directory" "$bin" tests/sample --lcov "$tmp/
 grep -q 'sample.identity *1 *0.0%' "$tmp/out" || { echo "e2e FAIL: another directory matched" >&2; exit 1; }
 
 (cd tests/sample && expect_exit 1 "default project, absolute LCOV path" "$bin" --lcov "$OLDPWD/$fixtures/sample.lcov")
+# The JSON output and the table give the same exit code for the same input and the same threshold.
+expect_exit 1 "--json, failing function" "$bin" tests/sample --lcov "$fixtures/sample.lcov" --json
+diff -u "$fixtures/sample.expected.json" "$tmp/out" || { echo "e2e FAIL: JSON differs" >&2; exit 1; }
+python3 -I -m json.tool "$tmp/out" >/dev/null || { echo "e2e FAIL: JSON is not valid" >&2; exit 1; }
+expect_exit 0 "--json, all functions pass" "$bin" tests/sample --lcov "$fixtures/sample-full.lcov" --json
+grep -q '"passed":true' "$tmp/out" || { echo "e2e FAIL: JSON does not pass" >&2; exit 1; }
+# The score 20 of sample.untested is a boundary: a score equal to the threshold fails.
+for format in "" "--json"; do
+  expect_exit 1 "--threshold 20 $format (score equals threshold)" "$bin" tests/sample --lcov "$fixtures/sample.lcov" --threshold 20 $format
+  expect_exit 0 "--threshold 20.5 $format" "$bin" tests/sample --lcov "$fixtures/sample.lcov" --threshold 20.5 $format
+  expect_exit 1 "--threshold 1 $format" "$bin" tests/sample --lcov "$fixtures/sample-full.lcov" --threshold 1 $format
+done
+for bad in 0 -1 nan inf abc 1e999 ""; do
+  expect_exit 2 "--threshold '$bad'" "$bin" tests/sample --lcov "$fixtures/sample.lcov" --threshold "$bad"
+  expect_exit 2 "--threshold '$bad' --json" "$bin" tests/sample --lcov "$fixtures/sample.lcov" --threshold "$bad" --json
+done
+expect_exit 2 "--threshold without value" "$bin" tests/sample --lcov "$fixtures/sample.lcov" --threshold
+expect_exit 2 "unknown option" "$bin" tests/sample --lcov "$fixtures/sample.lcov" --bogus
+expect_exit 2 "extra argument" "$bin" tests/sample extra --lcov "$fixtures/sample.lcov"
 expect_exit 2 "malformed LCOV" "$bin" tests/sample --lcov "$fixtures/sample-malformed.lcov"
 expect_exit 2 "missing LCOV file" "$bin" tests/sample --lcov "$fixtures/none.lcov"
 expect_exit 2 "missing --lcov" "$bin" tests/sample
