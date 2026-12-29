@@ -68,7 +68,7 @@ grep -q 'sample.identity *1 *0.0%' "$tmp/out" || { echo "e2e FAIL: another direc
 # The JSON output and the table give the same exit code for the same input and the same threshold.
 expect_exit 1 "--json, failing function" "$bin" tests/sample --lcov "$fixtures/sample.lcov" --json
 diff -u "$fixtures/sample.expected.json" "$tmp/out" || { echo "e2e FAIL: JSON differs" >&2; exit 1; }
-python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["passed"] is False and len(d["functions"])==6' "$tmp/out"
+python3 -I -m json.tool "$tmp/out" >/dev/null || { echo "e2e FAIL: JSON is not valid" >&2; exit 1; }
 expect_exit 0 "--json, all functions pass" "$bin" tests/sample --lcov "$fixtures/sample-full.lcov" --json
 grep -q '"passed":true' "$tmp/out" || { echo "e2e FAIL: JSON does not pass" >&2; exit 1; }
 # The score 20 of sample.untested is a boundary: a score equal to the threshold fails.

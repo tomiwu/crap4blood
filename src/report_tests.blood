@@ -1,7 +1,7 @@
 namespace crap4blood
 
-fn row(file: str, start: u64, name: str, cc: u64, cov: f64) -> Scored {
-    Scored { file: file.clone(), start, end: start + 1, name: name.clone(), cc, cov, crap: crap_score(cc, cov) }
+fn row(file: str, start: u64, name: str, cc: u64, coverage: f64) -> Scored {
+    Scored { name: name.clone(), file: file.clone(), start, end: start + 1, cc, coverage, crap: crap_score(cc, coverage) }
 }
 
 test "fixed formats numbers" {
