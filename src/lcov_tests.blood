@@ -38,7 +38,9 @@ test "normalizes backslashes and dot segments" {
 test "a path matches only when it is inside the root" {
     assert normalize_path("/p/../q/a.blood", "/p") == "/q/a.blood"
     assert normalize_path("/pq/a.blood", "/p") == "/pq/a.blood"
-    assert normalize_path("../a.blood", "/p") == "../a.blood"
+    assert normalize_path("../a.blood", "/p") == "/a.blood"
+    assert normalize_path("../p/src/a.blood", "/p") == "src/a.blood"
+    assert normalize_path("src/a.blood", "/") == "src/a.blood"
     assert normalize_path("/p/a.blood", "/") == "p/a.blood"
     assert normalize_path("/a.blood", "/") == "a.blood"
 }

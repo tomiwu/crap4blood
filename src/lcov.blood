@@ -17,10 +17,10 @@ priv fn root_prefix(root: str) -> str {
     if root.ends_with("/") { root.clone() } else { "$root/" }
 }
 
-// Make a path relative to the project root. A backslash is a separator. The `.` and `..` parts go first, so
-// `/root/../other/a` stays outside the root. A path outside the root stays as it is.
+// Make a path relative to the project root. A relative path starts at the root. A backslash is a separator. The `.`
+// and `..` parts go first, so `/root/../other/a` stays outside the root. A path outside the root stays absolute.
 pub fn normalize_path(path: str, root: str) -> str {
-    let clean = std.path.normalize(path.replace("\\", "/"))
+    let clean = std.path.normalize(std.path.join(root, path.replace("\\", "/")))
     let prefix = root_prefix(root)
     if clean.starts_with(prefix) { clean[prefix.len()..clean.len()].clone() } else { clean }
 }

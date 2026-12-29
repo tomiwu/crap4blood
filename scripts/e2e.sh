@@ -44,11 +44,12 @@ expect_table "one-line manifest" "$copy"
 printf 'Package {\n    name: "sample" // name\n    src: "src" // sources\n}\n' >"$copy/package.blood"
 expect_table "manifest with comments" "$copy"
 
-# Other tools write the same file as an absolute path, a ./ path or a path with backslashes, with CRLF line endings,
-# checksums and other record types. Each spelling must give the same table as sample.expected.
+# Other tools write the same file as an absolute path, a ./ or ../ path or a path with backslashes, with CRLF line
+# endings, checksums and other record types. Each spelling must give the same table as sample.expected.
 spelled="$tmp/spelled.lcov"
 root="$(pwd)/tests/sample"
-for spelling in "$root/src/main.blood" "./src/main.blood" 'src\main.blood' "$root/src/../src/main.blood"; do
+for spelling in "$root/src/main.blood" "./src/main.blood" "../sample/src/main.blood" 'src\main.blood' \
+  "$root/src/../src/main.blood"; do
   {
     printf 'TN:\nVER:1\nSF:%s\nFN:3,sample.identity\nFNDA:1,sample.identity\nBRDA:8,0,0,1\n' "$spelling"
     sed -e '1,2d' -e '$d' "$fixtures/sample.lcov" | sed -e 's/^DA:\([0-9]*\),\([0-9]*\)$/DA:\1,\2,abc=/'
