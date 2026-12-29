@@ -90,11 +90,6 @@ test "a body after a from clause" {
     assert ranges_of(src) == [range("f", 1, 3)]
 }
 
-test "nested functions have their own ranges" {
-    let src = "fn outer() -> u8 {\n    fn inner() -> u8 {\n        1\n    }\n    inner()\n}\n"
-    assert ranges_of(src) == [range("outer", 1, 6), range("inner", 2, 4)]
-}
-
 test "declarations without a body and function types are skipped" {
     let src = "trait T {\n    fn m(x: u8) -> u8\n    fn n(x: u8) -> u8;\n}\nfn h(f: fn(u8) -> u8) -> u8 {\n    f(1)\n}\nfn (\n"
     assert ranges_of(src) == [range("h", 5, 7)]
@@ -138,37 +133,26 @@ fn hit(file: str, line: u64, hits: u64) -> Hit {
 }
 
 test "coverage counts covered lines of the function" {
-    let rs: Vec<FnRange> = [range("f", 2, 6)]
+    let r = range("f", 2, 6)
     let hits: Vec<Hit> = [hit("a", 1, 9), hit("a", 2, 1), hit("a", 3, 0), hit("a", 4, 5), hit("a", 6, 0), hit("a", 7, 4), hit("b", 3, 1)]
-    let c = function_cov(hits, "a", rs[0], rs)
+    let c = function_cov(hits, "a", r)
     assert c.measured == 4
     assert c.covered == 2
     assert fraction(c) == 0.5
 }
 
 test "duplicate records for a line add up" {
-    let rs: Vec<FnRange> = [range("f", 1, 2)]
+    let r = range("f", 1, 2)
     let hits: Vec<Hit> = [hit("a", 1, 0), hit("a", 1, 3), hit("a", 2, 0), hit("a", 2, 0)]
-    let c = function_cov(hits, "a", rs[0], rs)
+    let c = function_cov(hits, "a", r)
     assert c.measured == 2
     assert c.covered == 1
 }
 
-test "lines of nested functions do not count for the outer function" {
-    let rs: Vec<FnRange> = [range("outer", 1, 6), range("inner", 2, 4)]
-    let hits: Vec<Hit> = [hit("a", 1, 1), hit("a", 3, 0), hit("a", 5, 1)]
-    let outer = function_cov(hits, "a", rs[0], rs)
-    assert outer.measured == 2
-    assert outer.covered == 2
-    let inner = function_cov(hits, "a", rs[1], rs)
-    assert inner.measured == 1
-    assert inner.covered == 0
-}
-
 test "a function without coverage data has coverage 0" {
-    let rs: Vec<FnRange> = [range("f", 1, 3)]
+    let r = range("f", 1, 3)
     let none: Vec<Hit> = []
-    let c = function_cov(none, "a", rs[0], rs)
+    let c = function_cov(none, "a", r)
     assert c.measured == 0
     assert fraction(c) == 0.0
 }

@@ -31,7 +31,8 @@ test "rejects an outline item without cc" {
 
 test "source dir comes from the manifest" {
     assert source_dir("Package {\n    name: \"x\"\n    src: \"lib\"\n}\n") == "lib"
-    assert source_dir("Package { name: \"x\", src: \"lib\" }\n") == "."
+    assert source_dir("Package { name: \"x\", src: \"lib\" }\n") == "lib"
+    assert source_dir("Package {\n    src: \"lib\" // sources, not tests\n}\n") == "lib"
     assert source_dir("Package {\n    name: \"x\"\n    src: \"lib\",\n}\n") == "lib"
 }
 
@@ -74,16 +75,14 @@ test "without a source directory it excludes tests, std and nested packages" {
     assert kept[1].name == "p.g"
 }
 
-test "lists parent directories once" {
+test "lists each ancestor directory once" {
     let defs: Vec<Def> = []
     defs.push(def("a", "a.blood", "fn", 1))
     defs.push(def("b", "src/b.blood", "fn", 1))
     defs.push(def("c", "src/c.blood", "fn", 1))
     defs.push(def("d", "src/x/d.blood", "fn", 1))
-    let dirs = parent_dirs(defs)
-    assert dirs.len() == 2
-    assert dirs[0] == "src"
-    assert dirs[1] == "src/x"
+    defs.push(def("e", "sub/src/e.blood", "fn", 1))
+    assert parent_dirs(defs) == ["src", "src/x", "sub", "sub/src"]
 }
 
 test "nested packages are excluded also in a source directory" {

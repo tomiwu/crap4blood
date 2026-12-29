@@ -402,32 +402,11 @@ pub fn find_range(name: str, ranges: Vec<FnRange>) -> FnRange fails { RangeError
     found[0].clone()
 }
 
-priv fn contains_line(r: FnRange, line: u64) -> bool {
-    line >= r.start && line <= r.end
-}
-
-priv fn is_nested_in(inner: FnRange, outer: FnRange) -> bool {
-    inner.start >= outer.start && inner.end <= outer.end && (inner.start != outer.start || inner.end != outer.end)
-}
-
-priv fn in_nested(line: u64, r: FnRange, ranges: Vec<FnRange>) -> bool {
-    for x in ranges {
-        if is_nested_in(x, r) && contains_line(x, line) {
-            return true
-        }
-    }
-    false
-}
-
-priv fn counts_for(h: Hit, file: str, r: FnRange, ranges: Vec<FnRange>) -> bool {
-    h.file == file && contains_line(r, h.line) && !in_nested(h.line, r, ranges)
-}
-
-// Add the hits of the lines that belong to the function `r` in `file`. Duplicate records add up.
-priv fn merge_hits(hits: Vec<Hit>, file: str, r: FnRange, ranges: Vec<FnRange>) -> Map<u64, u64> {
+// Add the hits of the lines of the function `r` in `file`. Duplicate records add up.
+priv fn merge_hits(hits: Vec<Hit>, file: str, r: FnRange) -> Map<u64, u64> {
     let lines: Map<u64, u64> = Map.new()
     for h in hits {
-        if counts_for(h, file, r, ranges) {
+        if h.file == file && h.line >= r.start && h.line <= r.end {
             let before = lines.lookup(h.line) ?? 0
             lines.insert(h.line, before + h.hits)
         }
@@ -435,9 +414,9 @@ priv fn merge_hits(hits: Vec<Hit>, file: str, r: FnRange, ranges: Vec<FnRange>) 
     lines
 }
 
-// Coverage of the function `r` in `file`. Lines of nested functions do not count.
-pub fn function_cov(hits: Vec<Hit>, file: str, r: FnRange, ranges: Vec<FnRange>) -> Cov {
-    let lines = merge_hits(hits, file, r, ranges)
+// Coverage of the function `r` in `file`. Blood has no nested functions, so each line belongs to one function.
+pub fn function_cov(hits: Vec<Hit>, file: str, r: FnRange) -> Cov {
+    let lines = merge_hits(hits, file, r)
     let covered = 0u64
     for line in lines.keys_view() {
         let n = lines.lookup(line) ?? 0

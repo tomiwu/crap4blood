@@ -47,7 +47,7 @@ priv fn range_table(sources: Vec<Source>) -> Map<str, Vec<FnRange>> fails { Rang
 priv fn score_def(d: Def, table: Map<str, Vec<FnRange>>, hits: Vec<Hit>) -> Scored fails { RangeError } {
     let .Some(ranges) = table.get_cloned(d.file) else { fail RangeError.NoSource { file: d.file.clone() } }
     let r = find_range(d.name, ranges)?
-    let cov = fraction(function_cov(hits, d.file, r, ranges))
+    let cov = fraction(function_cov(hits, d.file, r))
     Scored { file: d.file.clone(), start: r.start, name: d.name.clone(), cc: d.cc, cov, crap: crap_score(d.cc, cov) }
 }
 

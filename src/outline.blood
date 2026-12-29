@@ -26,13 +26,20 @@ pub fn parse_outline(text: str) -> Vec<Def> fails { OutlineError } {
     doc.outline
 }
 
+// The text between the first two quotes of `text`. Empty when there is no quoted text.
+priv fn quoted(text: str) -> str {
+    let parts = text.split("\"")
+    if parts.len() >= 3 { parts[1].clone() } else { "" }
+}
+
 // Read the `src` field of `package.blood`. Without the field, the source directory is the package root.
+// The manifest can be on one line, and a field can have a comment after it.
 pub fn source_dir(manifest: str) -> str {
-    for raw in manifest.lines() {
+    for raw in manifest.replace("{", "\n").replace(",", "\n").lines() {
         let line = raw.trim()
         if line.starts_with("src:") {
-            let value = line[4..line.len()].trim().replace("\"", "").replace(",", "").trim()
-            return if value.is_empty() { "." } else { value.clone() }
+            let value = quoted(line)
+            return if value.is_empty() { "." } else { value }
         }
     }
     "."
@@ -80,15 +87,28 @@ pub fn select_functions(defs: Vec<Def>, dir: str, nested: Vec<str>) -> Vec<Def> 
     out
 }
 
-// The parent directories of files, without duplicates. Used to find nested packages.
+// The directories that contain `file`, for example `a` and `a/b` for `a/b/c.blood`.
+priv fn ancestors(file: str) -> Vec<str> {
+    let parts = file.split("/")
+    let out: Vec<str> = []
+    let dir = parts[0].clone()
+    for i in 1..parts.len() {
+        out.push(dir.clone())
+        dir.push("/")
+        dir.push(parts[i])
+    }
+    out
+}
+
+// The ancestor directories of files, without duplicates. Used to find nested packages, also when a nested package
+// has its own `src` directory.
 pub fn parent_dirs(defs: Vec<Def>) -> Vec<str> {
     let out: Vec<str> = []
     for d in defs {
-        let parts = d.file.split("/")
-        let _ = parts.pop() ?? ""
-        let dir = std.text.join(parts, "/")
-        if !dir.is_empty() && !out.contains(dir) {
-            out.push(dir)
+        for dir in ancestors(d.file) {
+            if !out.contains(dir) {
+                out.push(dir.clone())
+            }
         }
     }
     out

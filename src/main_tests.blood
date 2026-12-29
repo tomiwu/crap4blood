@@ -1,9 +1,5 @@
 namespace crap4blood
 
-fn args(items: Vec<str>) -> Vec<str> {
-    items.clone()
-}
-
 fn usage_fails(items: Vec<str>) -> bool {
     let r = try parse_args(items)
     r.is_err()
@@ -121,7 +117,9 @@ test "report excludes nested packages" {
         setup_project()?
         std.sys.Fs.make_dir_all("/p/src/sub")?
         std.sys.write_text("/p/src/sub/package.blood", "Package { name: \"n\" }\n")?
-        let json = "{\"outline\":[{\"name\":\"p.f\",\"file\":\"src/a.blood\",\"kind\":\"fn\",\"cc\":1},{\"name\":\"n.x\",\"file\":\"src/sub/x.blood\",\"kind\":\"fn\",\"cc\":9}]}"
+        std.sys.Fs.make_dir_all("/p/src/m/src")?
+        std.sys.write_text("/p/src/m/package.blood", "Package { name: \"m\", src: \"src\" }\n")?
+        let json = "{\"outline\":[{\"name\":\"p.f\",\"file\":\"src/a.blood\",\"kind\":\"fn\",\"cc\":1},{\"name\":\"n.x\",\"file\":\"src/sub/x.blood\",\"kind\":\"fn\",\"cc\":9},{\"name\":\"m.y\",\"file\":\"src/m/src/y.blood\",\"kind\":\"fn\",\"cc\":9}]}"
         let hits = hits_of("DA:3,1\nDA:4,1\nDA:5,1\n")
         assert report("/p", "src", json, hits)? == 0
     }

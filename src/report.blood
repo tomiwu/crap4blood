@@ -1,6 +1,6 @@
 namespace crap4blood
 
-priv fn spaces(n: u64, fill: str) -> str {
+priv fn repeat(fill: str, n: u64) -> str {
     let out = ""
     for _ in 0..n {
         out.push(fill)
@@ -13,14 +13,14 @@ priv fn missing(text: str, width: u64) -> u64 {
 }
 
 pub fn pad_left(text: str, width: u64, fill: str) -> str {
-    let out = spaces(missing(text, width), fill)
+    let out = repeat(fill, missing(text, width))
     out.push(text)
     out
 }
 
 pub fn pad_right(text: str, width: u64) -> str {
     let out = text.clone()
-    out.push(spaces(missing(text, width), " "))
+    out.push(repeat(" ", missing(text, width)))
     out
 }
 
