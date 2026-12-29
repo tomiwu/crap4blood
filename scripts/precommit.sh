@@ -9,6 +9,7 @@ step() {
 }
 
 step "check"
+bash scripts/require-clang.sh >/dev/null
 blood check
 (cd tests/sample && blood check)
 
@@ -21,6 +22,7 @@ blood test
 (cd tests/sample && blood test)
 python3 scripts/bootstrap_crap_test.py
 python3 scripts/check_repo_test.py
+python3 scripts/require_clang_test.py
 
 step "build"
 out="$(mktemp -d)"

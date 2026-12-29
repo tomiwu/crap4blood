@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25
+      - name: Install Clang and lld
+        run: sudo apt-get update && sudo apt-get install -y clang lld
+      - name: Require Clang 16 or later
+        run: bash scripts/require-clang.sh
+      - name: Check the package
+        run: blood check
+      - name: Check the sample package
+        run: (cd tests/sample && blood check)
+
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25
+      - name: Install Clang and lld
+        run: sudo apt-get update && sudo apt-get install -y clang lld
+      - name: Require Clang 16 or later
+        run: bash scripts/require-clang.sh
+      - name: Lint the package
+        run: blood lint
+      - name: Check the repository
+        run: python3 scripts/check_repo.py
+
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25
+      - name: Install Clang and lld
+        run: sudo apt-get update && sudo apt-get install -y clang lld
+      - name: Require Clang 16 or later
+        run: bash scripts/require-clang.sh
+      - name: Test the package
+        run: blood test
+      - name: Test the sample package
+        run: (cd tests/sample && blood test)
+      - name: Test the bootstrap CRAP gate
+        run: python3 scripts/bootstrap_crap_test.py
+      - name: Test the repository checks
+        run: python3 scripts/check_repo_test.py
+      - name: Test the Clang check
+        run: python3 scripts/require_clang_test.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the loop dependencies
+        run: npm ci --prefix .sandcastle
+      - name: Test the loop
+        run: npm --prefix .sandcastle run test:loop
+
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25
+      - name: Install Clang and lld
+        run: sudo apt-get update && sudo apt-get install -y clang lld
+      - name: Require Clang 16 or later
+        run: bash scripts/require-clang.sh
+      - name: Build the release binary
+        run: blood build crap4blood.main --release -o "$RUNNER_TEMP/crap4blood"
+      - name: Run the binary
+        run: '"$RUNNER_TEMP/crap4blood"'
+
+  crap:
+    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25
+      - name: Install Clang and lld
+        run: sudo apt-get update && sudo apt-get install -y clang lld
+      - name: Require Clang 16 or later
+        run: bash scripts/require-clang.sh
+      - name: Install bloodwork
+        run: |
+          bash scripts/install-bloodwork.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Check the CRAP score of every function
+        run: scripts/self-crap.sh
