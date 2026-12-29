@@ -6,7 +6,7 @@ crap4blood calculates the CRAP score of each function in a [Blood](https://blood
 CRAP = cc² × (1 − cov)³ + cc
 ```
 
-Status: in development. The command reads coverage from an LCOV file. Running bloodwork by default, `--threshold` and `--json` are not available yet. See [docs/PRD.md](docs/PRD.md).
+Status: in development. The command reads coverage from an LCOV file. Running bloodwork by default is not available yet. See [docs/PRD.md](docs/PRD.md).
 
 ## Requirements
 
@@ -24,13 +24,16 @@ bash scripts/install-bloodwork.sh "$HOME/.local/bin"
 ## Usage
 
 ```sh
-crap4blood [PROJECT] --lcov FILE
+crap4blood [PROJECT] --lcov FILE [--threshold N] [--json]
 crap4blood --help
 crap4blood --version
 ```
 
 - `PROJECT` is the directory that contains `package.blood`. Default: `.`.
 - `--lcov FILE` is required. It names an LCOV file, for example from `bloodwork --lcov FILE`. A relative `FILE` is relative to the current directory. The command does not run tests.
+- `--threshold N` sets the threshold. `N` is a positive finite number, for example `4` or `7.5`. Default: 6. A function fails when its exact score is greater than or equal to `N`. The command does not round the score before it compares. Other values, for example `0`, `-1`, `nan` and `inf`, give exit code 2.
+- `--json` writes one JSON object instead of the table. See below.
+- Unknown options and extra arguments give exit code 2.
 - The command runs `blood map SRC --outline --json` in `PROJECT`. `SRC` is the `src` field of `package.blood`. Without this field, `SRC` is the package root. Test files, the standard library and nested packages are not analyzed.
 
 Example:
@@ -49,9 +52,32 @@ FAIL 1/2 functions have CRAP >= 6.00
 
 The table goes to stdout. It lists the highest CRAP score first. Error messages go to stderr.
 
+### JSON output
+
+`--json` writes one JSON object and a final newline to stdout. The functions have the same order as in the table. The numbers are exact: `coverage` is a fraction from 0 to 1, and `crap` is not rounded.
+
+```sh
+crap4blood . --lcov coverage.info --threshold 4 --json
+```
+
+```json
+{"threshold":4.0,"passed":false,"functions":[{"name":"sample.untested","file":"src/main.blood","start":15,"end":23,"cc":4,"coverage":0.0,"crap":20.0}]}
+```
+
+| Field | Meaning |
+|---|---|
+| `threshold` | The threshold that the command used. |
+| `passed` | `true` when every function has a score below the threshold. |
+| `functions` | One object for each function. |
+| `name`, `file` | The function name from `blood map`, and its file relative to `PROJECT`. |
+| `start`, `end` | The first and last line of the function. |
+| `cc`, `coverage`, `crap` | Cyclomatic complexity, line coverage and CRAP score. |
+
+The table and the JSON output give the same exit code for the same input.
+
 | Exit code | Meaning |
 |---|---|
-| 0 | Every function has a score below the threshold (6). |
+| 0 | Every function has a score below the threshold (default 6). |
 | 1 | One or more functions have a score at or above the threshold. |
 | 2 | Invalid input or a tool error, for example malformed LCOV or JSON, or no function found. |
 

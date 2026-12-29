@@ -103,3 +103,37 @@ pub fn render_table(rows: Vec<Scored>, threshold: f64) -> str {
     out.push(summary(sorted, threshold))
     out
 }
+
+// One function in the JSON report.
+@derive(std.Json)
+priv struct JsonFn {
+    name: str
+    file: str
+    start: u64
+    end: u64
+    cc: u64
+    coverage: f64
+    crap: f64
+}
+
+@derive(std.Json)
+priv struct JsonReport {
+    threshold: f64
+    passed: bool
+    functions: Vec<JsonFn>
+}
+
+priv fn json_fn(r: Scored) -> JsonFn {
+    JsonFn { name: r.name.clone(), file: r.file.clone(), start: r.start, end: r.end, cc: r.cc, coverage: r.cov, crap: r.crap }
+}
+
+// The JSON report: one object and a final newline. The scores are exact, not rounded.
+pub fn render_json(rows: Vec<Scored>, threshold: f64) -> str {
+    let sorted = sort_rows(rows)
+    let functions: Vec<JsonFn> = []
+    for r in sorted {
+        functions.push(json_fn(r))
+    }
+    let report = JsonReport { threshold, passed: count_failures(sorted, threshold) == 0, functions }
+    "${std.json.encode(report)}\n"
+}

@@ -4,6 +4,7 @@ namespace crap4blood
 pub struct Scored {
     file: str
     start: u64
+    end: u64
     name: str
     cc: u64
     cov: f64
@@ -20,6 +21,23 @@ pub fn crap_score(cc: u64, cov: f64) -> f64 {
     let c = cc.to_f64()
     let miss = 1.0 - cov
     c * c * miss * miss * miss + c
+}
+
+// The text of `--threshold` is not a positive finite number.
+@derive(Show)
+pub struct ThresholdError {
+    text: str
+}
+
+// True for a number that is neither infinite nor NaN. Infinity minus infinity is NaN.
+priv fn is_finite(x: f64) -> bool {
+    x - x == 0.0
+}
+
+// Read a threshold. It must be a positive finite number.
+pub fn parse_threshold(text: str) -> f64 fails { ThresholdError } {
+    let x = try { std.num.parse_f64(text)? } catch { _ => fail ThresholdError { text: text.clone() } }
+    if x > 0.0 && is_finite(x) { x } else { fail ThresholdError { text: text.clone() } }
 }
 
 pub fn exceeds(score: f64, threshold: f64) -> bool {
@@ -48,7 +66,7 @@ priv fn score_def(d: Def, table: Map<str, Vec<FnRange>>, hits: Vec<Hit>) -> Scor
     let .Some(ranges) = table.get_cloned(d.file) else { fail RangeError.NoSource { file: d.file.clone() } }
     let r = find_range(d.name, ranges)?
     let cov = fraction(function_cov(hits, d.file, r))
-    Scored { file: d.file.clone(), start: r.start, name: d.name.clone(), cc: d.cc, cov, crap: crap_score(d.cc, cov) }
+    Scored { file: d.file.clone(), start: r.start, end: r.end, name: d.name.clone(), cc: d.cc, cov, crap: crap_score(d.cc, cov) }
 }
 
 // Score every function. A function whose range cannot be found is an error. It is never skipped.
