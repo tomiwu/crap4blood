@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_repo import ROOT, check_fixtures, check_text
+from check_repo import ROOT, check_e2e_wiring, check_fixtures, check_text, job_text
 
 CI = ".github/workflows/ci.yml"
 CI_TEXT = (ROOT / CI).read_text(encoding="utf-8")
@@ -42,6 +42,25 @@ class CheckRepoTest(unittest.TestCase):
         e2e = 'run "$fixtures/a.lcov" "$fixtures/none.lcov"'
         self.assertTrue(check_fixtures(e2e, set()))
         self.assertEqual(check_fixtures(e2e, {"tests/fixtures/a.lcov"}), [])
+
+
+    def test_e2e_scripts_must_run_in_precommit_and_ci(self):
+        pre = "bash scripts/e2e.sh x\nbash scripts/e2e-bloodwork.sh x\n"
+        ci = (ROOT / CI).read_text(encoding="utf-8")
+        both = {"e2e.sh", "e2e-bloodwork.sh"}
+        self.assertEqual(check_e2e_wiring(both, pre, ci), [])
+        self.assertTrue(check_e2e_wiring(both, "bash scripts/e2e.sh x\n", ci))
+        self.assertTrue(check_e2e_wiring({"e2e-new.sh"}, pre, ci))
+        self.assertTrue(check_e2e_wiring(both, pre, ci.replace("scripts/e2e-bloodwork.sh", "scripts/other.sh")))
+
+    def test_e2e_bloodwork_needs_bloodwork_in_the_test_job(self):
+        pre = "bash scripts/e2e-bloodwork.sh x\n"
+        ci = (ROOT / CI).read_text(encoding="utf-8")
+        test_job = job_text(ci, "test")
+        self.assertIn("scripts/e2e-bloodwork.sh", test_job)
+        self.assertNotIn("scripts/e2e-bloodwork.sh", job_text(ci, "build"))
+        moved = ci.replace(test_job, test_job.replace("scripts/install-bloodwork.sh", "scripts/none.sh"))
+        self.assertTrue(check_e2e_wiring({"e2e-bloodwork.sh"}, pre, moved))
 
 
 if __name__ == "__main__":

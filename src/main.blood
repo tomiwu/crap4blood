@@ -11,12 +11,12 @@ pub struct CliError {
 pub enum Cli {
     Help
     Version
-    Run { project: str, lcov: str, threshold: f64, json: bool }
+    Run { project: str, lcov: Option<str>, threshold: f64, json: bool }
 }
 
 priv struct Opts {
     project: str
-    lcov: str
+    lcov: Option<str>
     has_project: bool
     threshold: f64
     json: bool
@@ -27,7 +27,7 @@ pub fn version_text() -> str {
 }
 
 pub fn usage_text() -> str {
-    "usage: crap4blood [PROJECT] --lcov FILE [--threshold N] [--json]\n       crap4blood --help\n       crap4blood --version\n"
+    "usage: crap4blood [PROJECT] [--lcov FILE] [--threshold N] [--json]\n       crap4blood --help\n       crap4blood --version\n"
 }
 
 priv fn usage_error(message: str) -> CliError {
@@ -38,7 +38,7 @@ priv fn take_lcov(mut o: Opts, args: Vec<str>, i: u64) -> u64 fails { CliError }
     if i + 1 >= args.len() {
         fail usage_error("--lcov needs a file")
     }
-    o.lcov = args[i + 1].clone()
+    o.lcov = .Some(args[i + 1].clone())
     i + 2
 }
 
@@ -80,13 +80,10 @@ priv fn take(mut o: Opts, args: Vec<str>, i: u64) -> u64 fails { CliError } {
 }
 
 priv fn parse_run(args: Vec<str>) -> Cli fails { CliError } {
-    let o = Opts { project: ".", lcov: "", has_project: false, threshold: default_threshold(), json: false }
+    let o = Opts { project: ".", lcov: .None, has_project: false, threshold: default_threshold(), json: false }
     let i = 0u64
     while i < args.len() {
         i = take(mut o, args, i)?
-    }
-    if o.lcov.is_empty() {
-        fail usage_error("--lcov FILE is required")
     }
     .Run { project: o.project.clone(), lcov: o.lcov.clone(), threshold: o.threshold, json: o.json }
 }
@@ -204,9 +201,95 @@ priv fn absolute_root(project: str) -> str needs { std.sys.Env } fails { CliErro
     std.path.normalize(std.path.join(pwd, project))
 }
 
-priv fn analyze_project(project: str, lcov: str, threshold: f64, as_json: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
-    let hits = load_hits(lcov, absolute_root(project)?)?
+// The bloodwork command that measures the sources in `dir` and writes LCOV to `lcov`. It has no shell.
+pub fn bloodwork_command(project: str, lcov: str, dir: str) -> std.sys.Command {
+    let cmd = std.sys.command("bloodwork")
+    std.sys.arg(mut cmd, "--root")
+    std.sys.arg(mut cmd, project)
+    std.sys.arg(mut cmd, "--lcov")
+    std.sys.arg(mut cmd, lcov)
+    std.sys.arg(mut cmd, dir)
+    cmd
+}
+
+priv fn exit_failure(status: std.sys.Exit) -> CliError {
+    match status {
+        .Code { code } => CliError { message: "bloodwork failed with exit code $code" },
+        _ => CliError { message: "bloodwork was stopped before it ended" },
+    }
+}
+
+priv fn start_failure(e: std.sys.IoError) -> CliError {
+    if e.kind == .NotFound {
+        return CliError { message: "bloodwork is not installed. Install it or use --lcov FILE" }
+    }
+    CliError { message: "cannot run bloodwork" }
+}
+
+priv fn finished(out: std.sys.Output) -> std.sys.Output fails { CliError } {
+    if out.status != (std.sys.Exit.Code { code: 0 }) {
+        fail exit_failure(out.status)
+    }
+    out.clone()
+}
+
+// The output of a finished bloodwork run. A failed start or an exit status other than 0 is an error.
+pub fn bloodwork_output(r: Result<std.sys.Output, std.sys.IoError>) -> std.sys.Output fails { CliError } {
+    match r {
+        .Ok(out) => finished(out)?,
+        .Err(e) => fail start_failure(e),
+    }
+}
+
+// Send the output of bloodwork to stderr, so that stdout has only the report.
+priv fn forward(r: Result<std.sys.Output, std.sys.IoError>) needs { std.sys.Stdio } {
+    if r is .Ok(out) {
+        let _ = try std.sys.Stdio.write_err_bytes(std.bytes.of_str("${out.stdout}${out.stderr}"))
+    }
+}
+
+priv fn measure(project: str, dir: str, lcov: str) -> () needs { std.sys.Stdio, std.sys.Process } fails { CliError } {
+    let r = try std.sys.Process.run_status(bloodwork_command(project, lcov, dir))
+    forward(r)
+    let _ = bloodwork_output(r)?
+}
+
+priv fn private_dir() -> str needs { std.sys.Env, std.sys.Process } {
+    std.path.join(std.sys.temp_dir(), "crap4blood-${std.sys.Process.pid()}")
+}
+
+priv fn create_private(path: str) -> () needs { std.sys.Fs } fails { CliError } {
+    try { std.sys.Fs.create_dir_mode(path, 448)? } catch { _ => fail CliError { message: "cannot create the temporary directory $path" } }
+}
+
+priv fn remove_private(path: str) -> () needs { std.sys.Fs } fails { CliError } {
+    try { std.sys.Fs.remove_tree(path)? } catch { _ => fail CliError { message: "cannot remove the temporary directory $path" } }
+}
+
+// Run bloodwork in a private temporary directory. Remove the directory at the end, also after an error.
+priv fn measured_hits(project: str, dir: str, root: str) -> Vec<Hit> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
+    let tmp = private_dir()
+    create_private(tmp)?
+    defer remove_private(tmp)?
+    let lcov = std.path.join(tmp, "coverage.info")
+    measure(project, dir, lcov)?
+    if !package_exists(lcov)? {
+        fail CliError { message: "bloodwork wrote no LCOV file" }
+    }
+    load_hits(lcov, root)?
+}
+
+priv fn coverage_hits(lcov: Option<str>, project: str, dir: str) -> Vec<Hit> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
+    let root = absolute_root(project)?
+    match lcov {
+        .Some(file) => load_hits(file, root)?,
+        .None => measured_hits(project, dir, root)?,
+    }
+}
+
+priv fn analyze_project(project: str, lcov: Option<str>, threshold: f64, as_json: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
     let dir = source_dir(read_text("$project/package.blood")?)
+    let hits = coverage_hits(lcov, project, dir)?
     report(project, dir, map_text(run_map(project, dir))?, hits, threshold, as_json)?
 }
 

@@ -57,6 +57,14 @@ jobs:
         run: python3 scripts/check_repo_test.py
       - name: Test the Clang check
         run: python3 scripts/require_clang_test.py
+      - name: Install bloodwork
+        run: |
+          bash scripts/install-bloodwork.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Build the release binary
+        run: blood build crap4blood.main --release -o "$RUNNER_TEMP/crap4blood"
+      - name: Run the binary with real bloodwork on the sample package
+        run: bash scripts/e2e-bloodwork.sh "$RUNNER_TEMP/crap4blood"
       - uses: actions/setup-node@v4
         with:
           node-version: 22

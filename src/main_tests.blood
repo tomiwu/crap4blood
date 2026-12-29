@@ -16,15 +16,21 @@ test "parses help and version before other arguments" {
 }
 
 test "parses a project and an LCOV file" {
-    assert parse_args(["--lcov", "c.info"])? == .Run { project: ".", lcov: "c.info", threshold: 6.0, json: false }
-    assert parse_args(["p", "--lcov", "c.info"])? == .Run { project: "p", lcov: "c.info", threshold: 6.0, json: false }
-    assert parse_args(["--lcov", "c.info", "p"])? == .Run { project: "p", lcov: "c.info", threshold: 6.0, json: false }
+    assert parse_args(["--lcov", "c.info"])? == .Run { project: ".", lcov: .Some("c.info"), threshold: 6.0, json: false }
+    assert parse_args(["p", "--lcov", "c.info"])? == .Run { project: "p", lcov: .Some("c.info"), threshold: 6.0, json: false }
+    assert parse_args(["--lcov", "c.info", "p"])? == .Run { project: "p", lcov: .Some("c.info"), threshold: 6.0, json: false }
+}
+
+test "without --lcov the command measures the coverage itself" {
+    assert parse_args([])? == .Run { project: ".", lcov: .None, threshold: 6.0, json: false }
+    assert parse_args(["p"])? == .Run { project: "p", lcov: .None, threshold: 6.0, json: false }
+    assert parse_args(["--json", "p", "--threshold", "3"])? == .Run { project: "p", lcov: .None, threshold: 3.0, json: true }
 }
 
 test "parses the threshold and the JSON flag" {
-    assert parse_args(["--lcov", "c", "--json"])? == .Run { project: ".", lcov: "c", threshold: 6.0, json: true }
-    assert parse_args(["--threshold", "2.5", "--lcov", "c"])? == .Run { project: ".", lcov: "c", threshold: 2.5, json: false }
-    assert parse_args(["p", "--json", "--lcov", "c", "--threshold", "10"])? == .Run { project: "p", lcov: "c", threshold: 10.0, json: true }
+    assert parse_args(["--lcov", "c", "--json"])? == .Run { project: ".", lcov: .Some("c"), threshold: 6.0, json: true }
+    assert parse_args(["--threshold", "2.5", "--lcov", "c"])? == .Run { project: ".", lcov: .Some("c"), threshold: 2.5, json: false }
+    assert parse_args(["p", "--json", "--lcov", "c", "--threshold", "10"])? == .Run { project: "p", lcov: .Some("c"), threshold: 10.0, json: true }
 }
 
 test "rejects a bad threshold, unknown options and extra arguments" {
@@ -44,9 +50,8 @@ test "the usage text names the new options" {
 }
 
 test "rejects wrong arguments" {
-    assert usage_fails([])
-    assert usage_fails(["p"])
     assert usage_fails(["--lcov"])
+    assert usage_fails(["p", "--lcov"])
     assert usage_fails(["a", "b", "--lcov", "c"])
     assert usage_fails(["--bogus", "--lcov", "c"])
 }
@@ -241,6 +246,162 @@ test "run_main with a project fails when blood map gives no JSON" {
         assert run_main() == 2
         let err = std.sys.Stdio.Capture.stderr_text()?
         assert err.starts_with("crap4blood: invalid outline JSON")
+    }
+}
+
+fn bloodwork_command_of(project: str, lcov: str, dir: str) -> std.sys.Command {
+    let cmd = std.sys.command("bloodwork")
+    std.sys.arg(mut cmd, "--root")
+    std.sys.arg(mut cmd, project)
+    std.sys.arg(mut cmd, "--lcov")
+    std.sys.arg(mut cmd, lcov)
+    std.sys.arg(mut cmd, dir)
+    cmd
+}
+
+test "bloodwork_command runs bloodwork on the project and the source directory only" {
+    assert bloodwork_command("p", "/t/coverage.info", "src") == bloodwork_command_of("p", "/t/coverage.info", "src")
+    assert bloodwork_command("a b", "/t/c", "lib") == bloodwork_command_of("a b", "/t/c", "lib")
+    assert bloodwork_command("p", "/t/c", "src") != bloodwork_command_of("q", "/t/c", "src")
+}
+
+fn bloodwork_fails(r: Result<std.sys.Output, std.sys.IoError>) -> bool {
+    let t = try bloodwork_output(r)
+    t.is_err()
+}
+
+fn message_of(r: Result<std.sys.Output, std.sys.IoError>) -> str {
+    let t = try bloodwork_output(r)
+    if t is .Err(e) { e.message.clone() } else { "" }
+}
+
+fn exit_output(code: u8) -> std.sys.Output {
+    std.sys.Output { status: .Code { code: code }, stdout: "out\n", stderr: "err\n" }
+}
+
+test "bloodwork_output returns the output of a successful run" {
+    let r: Result<std.sys.Output, std.sys.IoError> = .Ok(exit_output(0))
+    assert bloodwork_output(r)? == exit_output(0)
+}
+
+test "bloodwork_output rejects every exit status that is not 0" {
+    assert bloodwork_fails(.Ok(exit_output(1)))
+    assert bloodwork_fails(.Ok(exit_output(2)))
+    assert message_of(.Ok(exit_output(2))) == "bloodwork failed with exit code 2"
+    let signal = std.sys.Output { status: .Signal { number: 9 }, stdout: "", stderr: "" }
+    assert message_of(.Ok(signal)) == "bloodwork was stopped before it ended"
+}
+
+test "bloodwork_output names a missing bloodwork" {
+    let missing: Result<std.sys.Output, std.sys.IoError> = .Err(std.sys.io(.NotFound, "bloodwork"))
+    assert message_of(missing).starts_with("bloodwork is not installed")
+    let other: Result<std.sys.Output, std.sys.IoError> = .Err(std.sys.io(.Denied, "bloodwork"))
+    assert message_of(other) == "cannot run bloodwork"
+}
+
+test "dispatch without --lcov fails when bloodwork writes no LCOV file and removes the temporary directory" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Process.Test } {
+        setup_project()?
+        std.sys.Fs.make_dir_all("/tmp")?
+        std.sys.Env.Test.set("PWD", "/")
+        let r = try dispatch(["/p"])
+        assert r is .Err(e) && e.message == "bloodwork wrote no LCOV file"
+        assert std.sys.Fs.list("/tmp")?.is_empty()
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+    }
+}
+
+// A bloodwork that writes the LCOV file of `hits_of` for the project of `setup_project`. `cmd.args[3]` is the LCOV path.
+layer FakeBloodwork(code: u8): std.sys.Process needs { std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if cmd.program != "bloodwork" {
+            return std.sys.Output { status: .Code { code: 0 }, stdout: "", stderr: "" }
+        }
+        std.sys.write_text(cmd.args[3], "SF:src/a.blood\nDA:3,1\nDA:4,1\nDA:5,1\nDA:7,1\nDA:8,1\nDA:9,1\nend_of_record\n")?
+        std.sys.Output { status: .Code { code: code }, stdout: "bw out\n", stderr: "bw err\n" }
+    }
+
+    fn pid() -> u32 {
+        4242
+    }
+
+    fn self_path() -> str fails { std.sys.IoError } {
+        fail std.sys.io(.NotFound, "")
+    }
+
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } {
+        fail std.os.Errno { code: std.os.ESRCH }
+    }
+
+    fn ignore_sigpipe() {
+        ()
+    }
+
+    fn exit(code: u8) {
+        ()
+    }
+}
+
+test "dispatch without --lcov measures the coverage, keeps stdout for the report and removes the directory" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        provide { FakeBloodwork(0) } {
+            setup_project()?
+            std.sys.Fs.make_dir_all("/tmp")?
+            std.sys.Env.Test.set("PWD", "/")
+            let r = try dispatch(["/p"])
+            assert r is .Err(e) && e.message.starts_with("invalid outline JSON")
+            assert std.sys.Stdio.Capture.stderr_text()? == "bw out\nbw err\n"
+            assert std.sys.Stdio.Capture.stdout_text()? == ""
+            assert std.sys.Fs.list("/tmp")?.is_empty()
+        }
+    }
+}
+
+test "dispatch without --lcov reports bloodwork failures, shows its output and removes the directory" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        provide { FakeBloodwork(2) } {
+            setup_project()?
+            std.sys.Fs.make_dir_all("/tmp")?
+            std.sys.Env.Test.set("PWD", "/")
+            let r = try dispatch(["/p"])
+            assert r is .Err(e) && e.message == "bloodwork failed with exit code 2"
+            assert std.sys.Stdio.Capture.stderr_text()? == "bw out\nbw err\n"
+            assert std.sys.Fs.list("/tmp")?.is_empty()
+        }
+    }
+}
+
+test "dispatch without --lcov fails when the private directory exists and leaves it alone" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        provide { FakeBloodwork(0) } {
+            setup_project()?
+            std.sys.Fs.make_dir_all("/tmp/crap4blood-4242")?
+            std.sys.Env.Test.set("PWD", "/")
+            let r = try dispatch(["/p"])
+            assert r is .Err(e) && e.message == "cannot create the temporary directory /tmp/crap4blood-4242"
+            assert std.sys.Fs.exists("/tmp/crap4blood-4242")?
+            assert std.sys.Stdio.Capture.stderr_text()? == ""
+        }
+    }
+}
+
+test "remove_private fails for a missing directory" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/file", "x")?
+        let r = try remove_private("/file/none")
+        assert r is .Err(e) && e.message == "cannot remove the temporary directory /file/none"
+    }
+}
+
+test "dispatch with --lcov does not run bloodwork" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Process.Test } {
+        setup_project()?
+        std.sys.Fs.make_dir_all("/tmp")?
+        std.sys.write_text("/p/ok.info", "SF:src/a.blood\nDA:3,1\nend_of_record\n")?
+        std.sys.Env.Test.set("PWD", "/")
+        let r = try dispatch(["/p", "--lcov", "/p/ok.info"])
+        assert r is .Err(e) && e.message.starts_with("invalid outline JSON")
+        assert std.sys.Fs.list("/tmp")?.is_empty()
     }
 }
 
