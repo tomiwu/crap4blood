@@ -122,7 +122,6 @@ crap4blood --version
 ## Access
 
 - The repository clone for the loop is `/workspace/crap4blood` on the development box.
-- The owner can clone the public repository to `/Users/twujec/Dev/other/yolo_ideas/crap4blood`.
 - The loop uses the Podman store `/workspace/crap4blood-podman` and the state directory `/workspace/crap4blood-state`.
 
 ## Licenses

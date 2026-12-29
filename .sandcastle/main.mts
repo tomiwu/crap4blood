@@ -8,7 +8,7 @@
 //   3. Run the implementer agent, then the reviewer agent.
 //   4. Run the checks from .sandcastle/checks.json in the sandbox.
 //   5. If a check fails, run the fixer agent. Retry up to MAX_FIX_ATTEMPTS.
-//   6. Push the branch, open a PR, wait for CI. Tomasz 2026-12-06 21:22 Europe/Warsaw:
+//   6. Push the branch, open a PR, wait for CI. Owner rule 2026-12-06 21:22 Europe/Warsaw:
 //      auto-merge every PR once CI is green (default AUTO_MERGE=1). Use
 //      `gh pr merge --squash --delete-branch --match-head-commit <sha>` and `gh pr update-branch` when behind.
 //      AUTO_MERGE=0 still posts pr_ready and waits. Never bypass branch protection.
@@ -27,7 +27,7 @@
 //  8. ## Verification = the command and the pasted tail of its real output; before/after numbers.
 //  9. Effort per phase (EFFORT_<PHASE>; a format/lint-only fixer uses low).
 //  Status file STATUS_FILE (JSON: phase, model, issue, startedAt, lastOutputAt).
-// 10. Cursor CLI (local `agent` only, never Cursor cloud agents). Blueprint v0.4 (Tomasz, 2026-12-11):
+// 10. Cursor CLI (local `agent` only, never Cursor cloud agents). Blueprint v0.4 (owner rule, 2026-12-11):
 //     Claude Code stays the primary agent. A Claude limit changes to the Cursor CLI fallback chain
 //     until the reset: gemini-4-hydrogen-medium, gpt-6-luna-medium, claude-haiku-5-5-medium, then the
 //     stronger set gemini-4-neon-medium, gpt-6.1-sol-medium, claude-sonnet-5-5-high,
@@ -69,7 +69,7 @@ installRedactedConsole();
 const MAX_ITERATIONS = Number(process.env.MAX_ITERATIONS ?? "10");
 const MAX_FIX_ATTEMPTS = Number(process.env.MAX_FIX_ATTEMPTS ?? "3");
 const CLAUDE_MODEL = process.env.CLAUDE_MODEL ?? "claude-sonnet-5-5";
-const AUTO_MERGE = process.env.AUTO_MERGE !== "0"; // Tomasz 2026-12-06: merge when required checks are green. AUTO_MERGE=0 waits.
+const AUTO_MERGE = process.env.AUTO_MERGE !== "0"; // Owner rule 2026-12-06: merge when required checks are green. AUTO_MERGE=0 waits.
 const BASE_BRANCH = process.env.BASE_BRANCH ?? "main";
 // Optional second Claude model. A Claude limit skips it (the limit is shared).
 const CLAUDE_FALLBACK_MODEL = process.env.CLAUDE_FALLBACK_MODEL ?? "";
@@ -147,7 +147,7 @@ function cursorKeyReady(): boolean {
   return value.length > 0 || Boolean(process.env.CURSOR_API_KEY);
 }
 const CURSOR_READY = cursorKeyReady();
-// AGENT_PRIMARY=cursor (Tomasz, 2026-12-06): the Cursor CLI is the only agent.
+// AGENT_PRIMARY=cursor (owner rule, 2026-12-06): the Cursor CLI is the only agent.
 // Claude stays out (subscription limit). The reviewer uses CURSOR_REVIEW_MODEL.
 const CURSOR_ONLY = process.env.AGENT_PRIMARY === "cursor" && CURSOR_READY;
 const CURSOR_REVIEW_DEFAULT = process.env.CURSOR_REVIEW_MODEL ?? "gpt-6-luna-medium";
@@ -658,14 +658,14 @@ async function waitCi(url: string): Promise<boolean> {
   return false;
 }
 // ---------------------------------------------------------------------------
-// Merge policy (Tomasz standing merge permission):
+// Merge policy (owner standing merge permission):
 // - The loop squash-merges a PR when all 5 required checks are green
 //   (check, lint, test, build, crap). It never uses an admin
 //   merge and never merges a red PR.
 // - If CI stays red after the fix attempts, the PR gets the label
 //   "needs-validation" and the loop posts ci_failed. The issue stays open and
 //   still blocks dependents.
-// - AUTO_MERGE=0 restores the old rule (wait for Tomasz).
+// - AUTO_MERGE=0 restores the old rule (wait for the owner).
 // - Events go to LOOP_WEBHOOK_URL, signed with LOOP_WEBHOOK_KEY in X-Loop-Signature
 //   ("t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>").
 //   A failed POST never stops the loop.
@@ -743,9 +743,9 @@ function markWaiting(url: string, issueNumber: number, comment: boolean): void {
       "comment",
       url,
       "--body",
-      "Sandcastle finished the local checks and all CI checks are green. The loop does not merge. Tomasz must give his OK before the merge.",
+      "Sandcastle finished the local checks and all CI checks are green. The loop does not merge. The owner must give an OK before the merge.",
     ]);
-  console.log(`PR ${url} for #${issueNumber} waits for Tomasz.`);
+  console.log(`PR ${url} for #${issueNumber} waits for the owner.`);
 }
 
 // waiting: PR is green and waits (AUTO_MERGE=0, or a merge is not possible yet).
@@ -757,13 +757,13 @@ const failed = new Set<number>();
 // Issues for which we already posted pr_ready (manual-merge signal). One POST per PR/issue.
 const prReadyPosted = new Set<number>();
 
-/** When AUTO_MERGE is off and CI is green, tell the host once that Tomasz can merge. */
+/** When AUTO_MERGE is off and CI is green, tell the host once that the owner can merge. */
 function notifyPrReady(url: string, issueNumber: number): void {
   if (AUTO_MERGE) return;
   if (prReadyPosted.has(issueNumber)) return;
   if (ciState(url) !== "success" || !requiredJobsGreen(url)) return;
   prReadyPosted.add(issueNumber);
-  console.log(`PR ${url} for #${issueNumber} is ready for Tomasz (pr_ready).`);
+  console.log(`PR ${url} for #${issueNumber} is ready for the owner (pr_ready).`);
   void postEvent("pr_ready", { issue: issueNumber, pr: url });
 }
 
@@ -1030,7 +1030,7 @@ function issueIsOpen(issueNumber: number): boolean {
   return (r.stdout ?? "").trim() === "OPEN";
 }
 
-/** After Tomasz merges, drop that issue from waiting so dependents can be picked. */
+/** After the owner merges, drop that issue from waiting so dependents can be picked. */
 function pruneWaitingAfterHumanMerge(): void {
   for (const n of [...waiting]) {
     if (!issueIsOpen(n)) {
@@ -1039,7 +1039,7 @@ function pruneWaitingAfterHumanMerge(): void {
       continue;
     }
     const url = openPrUrlForIssue(n);
-    // Merged PRs leave the open list, so url is undefined after Tomasz merges.
+    // Merged PRs leave the open list, so url is undefined after the owner merges.
     if (url === undefined || prIsMerged(url)) {
       waiting.delete(n);
       console.log(`Waiting #${n} cleared after human merge.`);
@@ -1204,7 +1204,7 @@ async function mainLoop(): Promise<void> {
         idlePosted = true;
       }
       // Keep waiting so we do not re-enter a green PR every poll. Drop entries whose
-      // issue closed or PR merged (Tomasz OK) so dependents unblock on the next pick.
+      // issue closed or PR merged (owner OK) so dependents unblock on the next pick.
       pruneWaitingAfterHumanMerge();
       // Catch a PR that went green while we were idle (or before this process started).
       emitPrReadyForOpenGreenPrs();
@@ -1341,7 +1341,7 @@ async function mainLoop(): Promise<void> {
       "--title",
       `#${issue.number}: ${issue.title}`,
       "--body",
-      `Closes #${issue.number}. This PR implements #${issue.number}.\n\n${withVerification(sh("git", ["log", "--reverse", "--format=%B", `origin/${BASE_BRANCH}..${branch}`]))}\n\nThe local checks pass: ${CHECK_NAMES}.\n\n${AUTO_MERGE ? "The loop squash-merges this PR when all required checks are green (Tomasz, 2026-12-06)." : "The loop does not merge. Tomasz gives the OK."}\n\nCloses #${issue.number}`,
+      `Closes #${issue.number}. This PR implements #${issue.number}.\n\n${withVerification(sh("git", ["log", "--reverse", "--format=%B", `origin/${BASE_BRANCH}..${branch}`]))}\n\nThe local checks pass: ${CHECK_NAMES}.\n\n${AUTO_MERGE ? "The loop squash-merges this PR when all required checks are green (owner rule, 2026-12-06)." : "The loop does not merge. The owner gives the OK."}\n\nCloses #${issue.number}`,
     ]);
     console.log(`Opened ${url}.`);
     await postEvent("pr_opened", { issue: issue.number, pr: url });
