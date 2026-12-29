@@ -20,6 +20,33 @@ ALLOWED_EMAIL = re.compile(r"@(?:example\.(?:com|org|invalid)|users\.noreply\.gi
 EFFECTS = re.compile(r"\bstd\.sys\.(?:Fs|Process|Stdio|Env)\b|\bstd\.os\.")
 
 
+REQUIRED_JOBS = ["check", "lint", "test", "build", "crap"]
+REQUIRED_WORKFLOW_LINES = [
+    "permissions:\n  contents: read\n",
+    "  workflow_dispatch:\n",
+    "  pull_request:\n",
+]
+
+
+def check_workflow(path, text):
+    errors = []
+    for job in REQUIRED_JOBS:
+        if not re.search(rf"^  {job}:[ \t]*$", text, re.M):
+            errors.append(f"{path}: job {job} is missing")
+    for line in REQUIRED_WORKFLOW_LINES:
+        if line not in text:
+            errors.append(f"{path}: missing {line.strip()!r}")
+    jobs = len(re.findall(r"^    runs-on: ubuntu-24\.04$", text, re.M))
+    for action in ("actions/checkout@v7", "anomalyco/blood/.github/actions/setup-blood@v0.0.25"):
+        if text.count(f"uses: {action}") != jobs:
+            errors.append(f"{path}: every job must use {action}")
+    if jobs != len(REQUIRED_JOBS):
+        errors.append(f"{path}: every job must run on ubuntu-24.04")
+    if re.search(r"^\s*(?:- )?if:|\|\| true|\bsecrets\.", text, re.M):
+        errors.append(f"{path}: conditional steps, '|| true' and secrets are not allowed")
+    return errors
+
+
 def check_text(path, text):
     errors = []
     name = Path(path).name
@@ -45,6 +72,8 @@ def check_text(path, text):
             errors.append(f"{path}: continue-on-error is not allowed")
         if re.search(r"hashFiles\(", text):
             errors.append(f"{path}: conditional steps based on file existence are not allowed")
+        if path == ".github/workflows/ci.yml":
+            errors.extend(check_workflow(path, text))
     return errors
 
 
