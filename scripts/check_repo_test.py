@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_repo import ROOT, check_text
+from check_repo import ROOT, check_fixtures, check_text
 
 CI = ".github/workflows/ci.yml"
 CI_TEXT = (ROOT / CI).read_text(encoding="utf-8")
@@ -37,6 +37,11 @@ class CheckRepoTest(unittest.TestCase):
         ]:
             with self.subTest(old=old):
                 self.assertTrue(check_text(CI, CI_TEXT.replace(old, new, 1)))
+
+    def test_missing_fixture_is_detected(self):
+        e2e = 'run "$fixtures/a.lcov" "$fixtures/none.lcov"'
+        self.assertTrue(check_fixtures(e2e, set()))
+        self.assertEqual(check_fixtures(e2e, {"tests/fixtures/a.lcov"}), [])
 
 
 if __name__ == "__main__":

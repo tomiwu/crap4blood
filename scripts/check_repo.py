@@ -53,6 +53,19 @@ def check_workflow(path, text):
     return errors
 
 
+# Fixtures that scripts/e2e.sh must not find.
+MISSING_ON_PURPOSE = {"none.lcov"}
+
+
+def check_fixtures(e2e_text, files):
+    """Each fixture that e2e.sh names must be a tracked or not-ignored file."""
+    errors = []
+    for name in sorted(set(re.findall(r'\$fixtures/([\w.-]+)', e2e_text)) - MISSING_ON_PURPOSE):
+        if f"tests/fixtures/{name}" not in files:
+            errors.append(f"scripts/e2e.sh: fixture tests/fixtures/{name} is missing or ignored by git")
+    return errors
+
+
 def check_text(path, text):
     errors = []
     name = Path(path).name
@@ -89,6 +102,10 @@ def main():
         cwd=ROOT, check=True, stdout=subprocess.PIPE,
     ).stdout
     errors = []
+    files = {r.decode() for r in out.split(b"\0") if r}
+    e2e = ROOT / "scripts/e2e.sh"
+    if e2e.is_file():
+        errors.extend(check_fixtures(e2e.read_text(encoding="utf-8"), files))
     for raw in sorted(set(out.split(b"\0"))):
         if not raw:
             continue
