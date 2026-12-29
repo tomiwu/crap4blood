@@ -27,7 +27,7 @@ diff -u "$fixtures/sample.expected" "$tmp/out" || { echo "e2e FAIL: table differ
 [ ! -s "$tmp/err" ] || { echo "e2e FAIL: stderr is not empty" >&2; exit 1; }
 
 expect_exit 0 "all functions pass" "$bin" tests/sample --lcov "$fixtures/sample-full.lcov"
-grep -qx 'PASS 4 functions' "$tmp/out" || { echo "e2e FAIL: no PASS line" >&2; exit 1; }
+grep -qx 'PASS 6 functions' "$tmp/out" || { echo "e2e FAIL: no PASS line" >&2; exit 1; }
 
 # expect_table NAME PROJECT: the table for PROJECT and sample.lcov must be sample.expected.
 expect_table() {
@@ -43,6 +43,26 @@ printf 'Package { name: "sample", src: "src" }\n' >"$copy/package.blood"
 expect_table "one-line manifest" "$copy"
 printf 'Package {\n    name: "sample" // name\n    src: "src" // sources\n}\n' >"$copy/package.blood"
 expect_table "manifest with comments" "$copy"
+
+# Other tools write the same file as an absolute path, a ./ or ../ path or a path with backslashes, with CRLF line
+# endings, checksums and other record types. Each spelling must give the same table as sample.expected.
+spelled="$tmp/spelled.lcov"
+root="$(pwd)/tests/sample"
+for spelling in "$root/src/main.blood" "./src/main.blood" "../sample/src/main.blood" 'src\main.blood' \
+  "$root/src/../src/main.blood"; do
+  {
+    printf 'TN:\nVER:1\nSF:%s\nFN:3,sample.identity\nFNDA:1,sample.identity\nBRDA:8,0,0,1\n' "$spelling"
+    sed -e '1,2d' -e '$d' "$fixtures/sample.lcov" | sed -e 's/^DA:\([0-9]*\),\([0-9]*\)$/DA:\1,\2,abc=/'
+    printf 'LF:10\nLH:6\nend_of_record\n'
+  } | sed -e 's/$/\r/' >"$spelled"
+  expect_exit 1 "LCOV path $spelling" "$bin" tests/sample --lcov "$spelled"
+  diff -u "$fixtures/sample.expected" "$tmp/out" || { echo "e2e FAIL: $spelling: table differs" >&2; exit 1; }
+done
+
+# A path that has the right file name in the wrong directory must not match: the coverage is 0 and no function passes.
+sed -e 's|^SF:.*|SF:other/main.blood|' "$fixtures/sample.lcov" >"$tmp/other.lcov"
+expect_exit 1 "LCOV path of another directory" "$bin" tests/sample --lcov "$tmp/other.lcov"
+grep -q 'sample.identity *1 *0.0%' "$tmp/out" || { echo "e2e FAIL: another directory matched" >&2; exit 1; }
 
 (cd tests/sample && expect_exit 1 "default project, absolute LCOV path" "$bin" --lcov "$OLDPWD/$fixtures/sample.lcov")
 expect_exit 2 "malformed LCOV" "$bin" tests/sample --lcov "$fixtures/sample-malformed.lcov"
