@@ -30,6 +30,7 @@ trap 'rm -rf "$out"' EXIT
 blood build crap4blood.main --release -o "$out/crap4blood"
 "$out/crap4blood" --version >/dev/null
 bash scripts/e2e.sh "$out/crap4blood"
+bash scripts/e2e-bloodwork.sh "$out/crap4blood"
 
 step "crap"
 scripts/self-crap.sh

@@ -20,6 +20,7 @@ ALLOWED_EMAIL = re.compile(r"@(?:example\.(?:com|org|invalid)|users\.noreply\.gi
 EFFECTS = re.compile(r"\bstd\.sys\.(?:Fs|Process|Stdio|Env)\b|\bstd\.os\.")
 
 
+CI_PATH = ".github/workflows/ci.yml"
 REQUIRED_JOBS = ["check", "lint", "test", "build", "crap"]
 REQUIRED_WORKFLOW_LINES = [
     "permissions:\n  contents: read\n",
@@ -50,6 +51,27 @@ def check_workflow(path, text):
             errors.append(f"{path}: every job must have the step {step!r}")
     if re.search(r"^\s*(?:- )?if:|\|\| true|\bsecrets\.", text, re.M):
         errors.append(f"{path}: conditional steps, '|| true' and secrets are not allowed")
+    return errors
+
+
+def job_text(text, job):
+    """The lines of one job in a workflow."""
+    m = re.search(rf"^  {job}:[ \t]*\n(.*?)(?=^  \w[\w-]*:[ \t]*$|\Z)", text, re.M | re.S)
+    return m.group(1) if m else ""
+
+
+def check_e2e_wiring(scripts, precommit_text, ci_text):
+    """Each e2e script must run in scripts/precommit.sh and in CI. A script that needs bloodwork needs it in its job."""
+    errors = []
+    for name in sorted(scripts):
+        if f"scripts/{name}" not in precommit_text:
+            errors.append(f"scripts/precommit.sh: does not run scripts/{name}")
+        if f"scripts/{name}" not in ci_text:
+            errors.append(f"{CI_PATH}: does not run scripts/{name}")
+    if "e2e-bloodwork.sh" in scripts:
+        test_job = job_text(ci_text, "test")
+        if "scripts/e2e-bloodwork.sh" not in test_job or "scripts/install-bloodwork.sh" not in test_job:
+            errors.append(f"{CI_PATH}: the test job must install bloodwork and run scripts/e2e-bloodwork.sh")
     return errors
 
 
@@ -106,6 +128,11 @@ def main():
     e2e = ROOT / "scripts/e2e.sh"
     if e2e.is_file():
         errors.extend(check_fixtures(e2e.read_text(encoding="utf-8"), files))
+    ci = ROOT / CI_PATH
+    precommit = ROOT / "scripts/precommit.sh"
+    if ci.is_file() and precommit.is_file():
+        names = {Path(f).name for f in files if re.fullmatch(r"scripts/e2e[\w-]*\.sh", f)}
+        errors.extend(check_e2e_wiring(names, precommit.read_text(encoding="utf-8"), ci.read_text(encoding="utf-8")))
     for raw in sorted(set(out.split(b"\0"))):
         if not raw:
             continue

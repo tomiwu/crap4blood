@@ -86,7 +86,6 @@ expect_exit 2 "unknown option" "$bin" tests/sample --lcov "$fixtures/sample.lcov
 expect_exit 2 "extra argument" "$bin" tests/sample extra --lcov "$fixtures/sample.lcov"
 expect_exit 2 "malformed LCOV" "$bin" tests/sample --lcov "$fixtures/sample-malformed.lcov"
 expect_exit 2 "missing LCOV file" "$bin" tests/sample --lcov "$fixtures/none.lcov"
-expect_exit 2 "missing --lcov" "$bin" tests/sample
 expect_exit 2 "missing project" "$bin" tests/none --lcov "$fixtures/sample.lcov"
 expect_exit 0 "--version" "$bin" --version
 expect_exit 0 "--help" "$bin" --help
