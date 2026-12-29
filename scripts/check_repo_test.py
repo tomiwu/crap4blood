@@ -46,7 +46,7 @@ class CheckRepoTest(unittest.TestCase):
 
     def test_e2e_scripts_must_run_in_precommit_and_ci(self):
         pre = "bash scripts/e2e.sh x\nbash scripts/e2e-bloodwork.sh x\n"
-        ci = (ROOT / CI).read_text(encoding="utf-8")
+        ci = CI_TEXT
         both = {"e2e.sh", "e2e-bloodwork.sh"}
         self.assertEqual(check_e2e_wiring(both, pre, ci), [])
         self.assertTrue(check_e2e_wiring(both, "bash scripts/e2e.sh x\n", ci))
@@ -55,7 +55,7 @@ class CheckRepoTest(unittest.TestCase):
 
     def test_e2e_bloodwork_needs_bloodwork_in_the_test_job(self):
         pre = "bash scripts/e2e-bloodwork.sh x\n"
-        ci = (ROOT / CI).read_text(encoding="utf-8")
+        ci = CI_TEXT
         test_job = job_text(ci, "test")
         self.assertIn("scripts/e2e-bloodwork.sh", test_job)
         self.assertNotIn("scripts/e2e-bloodwork.sh", job_text(ci, "build"))

@@ -135,7 +135,7 @@ pub fn map_text(r: Result<std.sys.Output, std.sys.IoError>) -> str fails { CliEr
     }
 }
 
-priv fn package_exists(path: str) -> bool needs { std.sys.Fs } fails { CliError } {
+priv fn path_exists(path: str) -> bool needs { std.sys.Fs } fails { CliError } {
     try {
         std.sys.Fs.exists(path)?
     } catch {
@@ -146,7 +146,7 @@ priv fn package_exists(path: str) -> bool needs { std.sys.Fs } fails { CliError 
 priv fn nested_packages(project: str, defs: Vec<Def>) -> Vec<str> needs { std.sys.Fs } fails { CliError } {
     let out: Vec<str> = []
     for d in parent_dirs(defs) {
-        if package_exists("$project/$d/package.blood")? {
+        if path_exists("$project/$d/package.blood")? {
             out.push(d.clone())
         }
     }
@@ -212,10 +212,11 @@ pub fn bloodwork_command(project: str, lcov: str, dir: str) -> std.sys.Command {
     cmd
 }
 
-priv fn exit_failure(status: std.sys.Exit) -> CliError {
+priv fn check_exit(status: std.sys.Exit) -> () fails { CliError } {
     match status {
-        .Code { code } => CliError { message: "bloodwork failed with exit code $code" },
-        _ => CliError { message: "bloodwork was stopped before it ended" },
+        .Code { code: 0 } => (),
+        .Code { code } => fail CliError { message: "bloodwork failed with exit code $code" },
+        _ => fail CliError { message: "bloodwork was stopped before it ended" },
     }
 }
 
@@ -226,22 +227,16 @@ priv fn start_failure(e: std.sys.IoError) -> CliError {
     CliError { message: "cannot run bloodwork" }
 }
 
-priv fn finished(out: std.sys.Output) -> std.sys.Output fails { CliError } {
-    if out.status != (std.sys.Exit.Code { code: 0 }) {
-        fail exit_failure(out.status)
-    }
-    out.clone()
-}
-
-// The output of a finished bloodwork run. A failed start or an exit status other than 0 is an error.
-pub fn bloodwork_output(r: Result<std.sys.Output, std.sys.IoError>) -> std.sys.Output fails { CliError } {
+// A failed start or an exit status other than 0 is an error.
+pub fn check_bloodwork(r: Result<std.sys.Output, std.sys.IoError>) -> () fails { CliError } {
     match r {
-        .Ok(out) => finished(out)?,
+        .Ok(out) => check_exit(out.status)?,
         .Err(e) => fail start_failure(e),
     }
 }
 
 // Send the output of bloodwork to stderr, so that stdout has only the report.
+// A failed write to stderr does not stop the report.
 priv fn forward(r: Result<std.sys.Output, std.sys.IoError>) needs { std.sys.Stdio } {
     if r is .Ok(out) {
         let _ = try std.sys.Stdio.write_err_bytes(std.bytes.of_str("${out.stdout}${out.stderr}"))
@@ -251,7 +246,7 @@ priv fn forward(r: Result<std.sys.Output, std.sys.IoError>) needs { std.sys.Stdi
 priv fn measure(project: str, dir: str, lcov: str) -> () needs { std.sys.Stdio, std.sys.Process } fails { CliError } {
     let r = try std.sys.Process.run_status(bloodwork_command(project, lcov, dir))
     forward(r)
-    let _ = bloodwork_output(r)?
+    check_bloodwork(r)?
 }
 
 priv fn private_dir() -> str needs { std.sys.Env, std.sys.Process } {
@@ -273,7 +268,7 @@ priv fn measured_hits(project: str, dir: str, root: str) -> Vec<Hit> needs { std
     defer remove_private(tmp)?
     let lcov = std.path.join(tmp, "coverage.info")
     measure(project, dir, lcov)?
-    if !package_exists(lcov)? {
+    if !path_exists(lcov)? {
         fail CliError { message: "bloodwork wrote no LCOV file" }
     }
     load_hits(lcov, root)?

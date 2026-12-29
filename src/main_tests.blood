@@ -249,29 +249,15 @@ test "run_main with a project fails when blood map gives no JSON" {
     }
 }
 
-fn bloodwork_command_of(project: str, lcov: str, dir: str) -> std.sys.Command {
-    let cmd = std.sys.command("bloodwork")
-    std.sys.arg(mut cmd, "--root")
-    std.sys.arg(mut cmd, project)
-    std.sys.arg(mut cmd, "--lcov")
-    std.sys.arg(mut cmd, lcov)
-    std.sys.arg(mut cmd, dir)
-    cmd
-}
-
 test "bloodwork_command runs bloodwork on the project and the source directory only" {
-    assert bloodwork_command("p", "/t/coverage.info", "src") == bloodwork_command_of("p", "/t/coverage.info", "src")
-    assert bloodwork_command("a b", "/t/c", "lib") == bloodwork_command_of("a b", "/t/c", "lib")
-    assert bloodwork_command("p", "/t/c", "src") != bloodwork_command_of("q", "/t/c", "src")
+    let cmd = bloodwork_command("a b", "/t/coverage.info", "src")
+    assert cmd.program == "bloodwork"
+    assert cmd.args == ["--root", "a b", "--lcov", "/t/coverage.info", "src"]
 }
 
-fn bloodwork_fails(r: Result<std.sys.Output, std.sys.IoError>) -> bool {
-    let t = try bloodwork_output(r)
-    t.is_err()
-}
-
+// The error message of `check_bloodwork`, or "" when it succeeds.
 fn message_of(r: Result<std.sys.Output, std.sys.IoError>) -> str {
-    let t = try bloodwork_output(r)
+    let t = try check_bloodwork(r)
     if t is .Err(e) { e.message.clone() } else { "" }
 }
 
@@ -279,20 +265,15 @@ fn exit_output(code: u8) -> std.sys.Output {
     std.sys.Output { status: .Code { code: code }, stdout: "out\n", stderr: "err\n" }
 }
 
-test "bloodwork_output returns the output of a successful run" {
-    let r: Result<std.sys.Output, std.sys.IoError> = .Ok(exit_output(0))
-    assert bloodwork_output(r)? == exit_output(0)
-}
-
-test "bloodwork_output rejects every exit status that is not 0" {
-    assert bloodwork_fails(.Ok(exit_output(1)))
-    assert bloodwork_fails(.Ok(exit_output(2)))
+test "check_bloodwork accepts only exit code 0" {
+    assert message_of(.Ok(exit_output(0))) == ""
+    assert message_of(.Ok(exit_output(1))) == "bloodwork failed with exit code 1"
     assert message_of(.Ok(exit_output(2))) == "bloodwork failed with exit code 2"
     let signal = std.sys.Output { status: .Signal { number: 9 }, stdout: "", stderr: "" }
     assert message_of(.Ok(signal)) == "bloodwork was stopped before it ended"
 }
 
-test "bloodwork_output names a missing bloodwork" {
+test "check_bloodwork names a missing bloodwork" {
     let missing: Result<std.sys.Output, std.sys.IoError> = .Err(std.sys.io(.NotFound, "bloodwork"))
     assert message_of(missing).starts_with("bloodwork is not installed")
     let other: Result<std.sys.Output, std.sys.IoError> = .Err(std.sys.io(.Denied, "bloodwork"))
