@@ -1,0 +1,62 @@
+namespace crap4blood
+
+// One analyzed function with its complexity, coverage and score.
+pub struct Scored {
+    file: str
+    start: u64
+    name: str
+    cc: u64
+    cov: f64
+    crap: f64
+}
+
+// The default threshold. A score at or above the threshold fails.
+pub fn default_threshold() -> f64 {
+    6.0
+}
+
+// CRAP = cc^2 * (1 - cov)^3 + cc
+pub fn crap_score(cc: u64, cov: f64) -> f64 {
+    let c = cc.to_f64()
+    let miss = 1.0 - cov
+    c * c * miss * miss * miss + c
+}
+
+pub fn exceeds(score: f64, threshold: f64) -> bool {
+    score >= threshold
+}
+
+pub fn count_failures(rows: Vec<Scored>, threshold: f64) -> u64 {
+    let n = 0u64
+    for r in rows {
+        if exceeds(r.crap, threshold) {
+            n = n + 1
+        }
+    }
+    n
+}
+
+priv fn range_table(sources: Vec<Source>) -> Map<str, Vec<FnRange>> fails { RangeError } {
+    let table: Map<str, Vec<FnRange>> = Map.new()
+    for s in sources {
+        table.insert(s.file.clone(), source_ranges(s.text)?)
+    }
+    table
+}
+
+priv fn score_def(d: Def, table: Map<str, Vec<FnRange>>, hits: Vec<Hit>) -> Scored fails { RangeError } {
+    let .Some(ranges) = table.get_cloned(d.file) else { fail RangeError.NoSource { file: d.file.clone() } }
+    let r = find_range(d.name, ranges)?
+    let cov = fraction(function_cov(hits, d.file, r))
+    Scored { file: d.file.clone(), start: r.start, name: d.name.clone(), cc: d.cc, cov, crap: crap_score(d.cc, cov) }
+}
+
+// Score every function. A function whose range cannot be found is an error. It is never skipped.
+pub fn analyze(defs: Vec<Def>, sources: Vec<Source>, hits: Vec<Hit>) -> Vec<Scored> fails { RangeError } {
+    let table = range_table(sources)?
+    let out: Vec<Scored> = []
+    for d in defs {
+        out.push(score_def(d, table, hits)?)
+    }
+    out
+}

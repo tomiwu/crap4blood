@@ -1,0 +1,67 @@
+namespace crap4blood
+
+fn row(file: str, start: u64, name: str, cc: u64, cov: f64) -> Scored {
+    Scored { file: file.clone(), start, name: name.clone(), cc, cov, crap: crap_score(cc, cov) }
+}
+
+test "fixed formats numbers" {
+    assert fixed(1.0, 100, 2) == "1.00"
+    assert fixed(12.345, 100, 2) == "12.35"
+    assert fixed(0.05, 100, 2) == "0.05"
+    assert fixed(66.67, 10, 1) == "66.7"
+    assert fixed(2.4, 1, 0) == "2"
+}
+
+test "padding" {
+    assert pad_left("7", 3, " ") == "  7"
+    assert pad_left("7", 3, "0") == "007"
+    assert pad_left("1234", 3, " ") == "1234"
+    assert pad_right("ab", 4) == "ab  "
+    assert pad_right("abcd", 2) == "abcd"
+}
+
+test "rows sort by CRAP, then file, start and name" {
+    let rows: Vec<Scored> = []
+    rows.push(row("b.blood", 1, "b.f", 2, 1.0))
+    rows.push(row("a.blood", 9, "a.g", 2, 1.0))
+    rows.push(row("a.blood", 3, "a.h", 2, 1.0))
+    rows.push(row("a.blood", 3, "a.f", 2, 1.0))
+    rows.push(row("z.blood", 1, "z.x", 3, 0.0))
+    let s = sort_rows(rows)
+    assert s[0].name == "z.x"
+    assert s[1].name == "a.f"
+    assert s[2].name == "a.h"
+    assert s[3].name == "a.g"
+    assert s[4].name == "b.f"
+}
+
+test "the table lists columns, failing rows and a summary" {
+    let rows: Vec<Scored> = []
+    rows.push(row("src/a.blood", 3, "p.f", 1, 1.0))
+    rows.push(row("src/a.blood", 10, "p.long_name", 3, 0.5))
+    let text = render_table(rows, 6.0)
+    let lines = text.lines()
+    assert lines.len() == 4
+    assert lines[0] == "FILE         LINE  FUNCTION     CC     COV  CRAP"
+    assert lines[1] == "src/a.blood    10  p.long_name   3   50.0%  4.13"
+    assert lines[2] == "src/a.blood     3  p.f           1  100.0%  1.00"
+    assert lines[3] == "PASS 2 functions"
+}
+
+test "a failing row ends with FAIL" {
+    let rows: Vec<Scored> = []
+    rows.push(row("a", 1, "p.f", 3, 0.0))
+    rows.push(row("a", 5, "p.g", 1, 1.0))
+    let text = render_table(rows, 6.0)
+    let lines = text.lines()
+    assert lines[1].ends_with("12.00  FAIL")
+    assert !lines[2].ends_with("FAIL")
+    assert lines[3] == "FAIL 1/2 functions have CRAP >= 6.00"
+}
+
+test "a score equal to the threshold fails in the table" {
+    let rows: Vec<Scored> = []
+    rows.push(row("a", 1, "p.f", 6, 1.0))
+    let text = render_table(rows, 6.0)
+    assert text.lines()[1].ends_with("6.00  FAIL")
+}

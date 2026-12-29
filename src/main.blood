@@ -1,9 +1,206 @@
 namespace crap4blood
 
+// An error that stops the command. `message` goes to stderr. The exit code is 2.
+@derive(Show)
+pub struct CliError {
+    message: str
+}
+
+// What the command line asks for.
+@derive(Eq, Show)
+pub enum Cli {
+    Help
+    Version
+    Run { project: str, lcov: str }
+}
+
+priv struct Opts {
+    project: str
+    lcov: str
+    has_project: bool
+}
+
 pub fn version_text() -> str {
     "crap4blood 0.1.0\n"
 }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(version_text())?
+pub fn usage_text() -> str {
+    "usage: crap4blood [PROJECT] --lcov FILE\n       crap4blood --help\n       crap4blood --version\n"
+}
+
+priv fn usage_error(message: str) -> CliError {
+    CliError { message: "$message\n${usage_text()}" }
+}
+
+priv fn take_lcov(mut o: Opts, args: Vec<str>, i: u64) -> u64 fails { CliError } {
+    if i + 1 >= args.len() {
+        fail usage_error("--lcov needs a file")
+    }
+    o.lcov = args[i + 1].clone()
+    i + 2
+}
+
+priv fn take_project(mut o: Opts, arg: str) fails { CliError } {
+    if o.has_project {
+        fail usage_error("only one PROJECT is allowed")
+    }
+    o.project = arg.clone()
+    o.has_project = true
+}
+
+// Read the argument at `i`. Return the index of the next argument.
+priv fn take(mut o: Opts, args: Vec<str>, i: u64) -> u64 fails { CliError } {
+    let arg = args[i].clone()
+    if arg == "--lcov" {
+        return take_lcov(mut o, args, i)?
+    }
+    if arg.starts_with("-") {
+        fail usage_error("unknown option: $arg")
+    }
+    take_project(mut o, arg)?
+    i + 1
+}
+
+priv fn parse_run(args: Vec<str>) -> Cli fails { CliError } {
+    let o = Opts { project: ".", lcov: "", has_project: false }
+    let i = 0u64
+    while i < args.len() {
+        i = take(mut o, args, i)?
+    }
+    if o.lcov.is_empty() {
+        fail usage_error("--lcov FILE is required")
+    }
+    .Run { project: o.project.clone(), lcov: o.lcov.clone() }
+}
+
+// Read the arguments after the program name.
+pub fn parse_args(args: Vec<str>) -> Cli fails { CliError } {
+    if args.contains("--help") {
+        return .Help
+    }
+    if args.contains("--version") {
+        return .Version
+    }
+    parse_run(args)?
+}
+
+// ---- Edge: files, processes and output ----
+
+priv fn read_text(path: str) -> str needs { std.sys.Fs } fails { CliError } {
+    try { std.sys.Fs.read_text(path)? } catch { _ => fail CliError { message: "cannot read $path" } }
+}
+
+priv fn load_hits(lcov: str, root: str) -> Vec<Hit> needs { std.sys.Fs } fails { CliError } {
+    let text = read_text(lcov)?
+    try { parse_lcov(text, root)? } catch { LcovError { line } => fail CliError { message: "invalid LCOV in $lcov at line $line" } }
+}
+
+priv fn run_map(project: str, dir: str) -> Result<std.sys.Output, std.sys.IoError> needs { std.sys.Process } {
+    let cmd = std.sys.command("blood")
+    std.sys.arg(mut cmd, "map")
+    std.sys.arg(mut cmd, dir)
+    std.sys.arg(mut cmd, "--outline")
+    std.sys.arg(mut cmd, "--json")
+    std.sys.in_dir(mut cmd, project)
+    try std.sys.Process.run_status(cmd)
+}
+
+priv fn success_stdout(out: std.sys.Output) -> str fails { CliError } {
+    if out.status != (std.sys.Exit.Code { code: 0 }) {
+        fail CliError { message: "blood map failed: ${out.stderr.trim()}" }
+    }
+    out.stdout.clone()
+}
+
+// The JSON text of a finished `blood map`. A failed start or a bad exit status is an error.
+pub fn map_text(r: Result<std.sys.Output, std.sys.IoError>) -> str fails { CliError } {
+    match r {
+        .Ok(out) => success_stdout(out)?,
+        .Err(_) => fail CliError { message: "cannot run blood map" },
+    }
+}
+
+priv fn package_exists(path: str) -> bool needs { std.sys.Fs } fails { CliError } {
+    try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        _ => fail CliError { message: "cannot check $path" }
+    }
+}
+
+priv fn nested_packages(project: str, defs: Vec<Def>) -> Vec<str> needs { std.sys.Fs } fails { CliError } {
+    let out: Vec<str> = []
+    for d in parent_dirs(defs) {
+        if package_exists("$project/$d/package.blood")? {
+            out.push(d.clone())
+        }
+    }
+    out
+}
+
+priv fn load_defs(project: str, dir: str, json: str) -> Vec<Def> needs { std.sys.Fs } fails { CliError } {
+    let all = try { parse_outline(json)? } catch { OutlineError { reason } => fail CliError { message: reason.clone() } }
+    select_functions(all, dir, nested_packages(project, all)?)
+}
+
+priv fn load_sources(project: str, defs: Vec<Def>) -> Vec<Source> needs { std.sys.Fs } fails { CliError } {
+    let out: Vec<Source> = []
+    for file in distinct_files(defs) {
+        out.push(Source { file: file.clone(), text: read_text("$project/$file")? })
+    }
+    out
+}
+
+priv fn score_all(defs: Vec<Def>, sources: Vec<Source>, hits: Vec<Hit>) -> Vec<Scored> fails { CliError } {
+    try { analyze(defs, sources, hits)? } catch { e => fail CliError { message: "$e" } }
+}
+
+priv fn emit(text: str) -> () needs { std.sys.Stdio } fails { CliError } {
+    try { std.sys.Stdio.write_out(std.bytes.of_str(text))? } catch { _ => fail CliError { message: "cannot write output" } }
+}
+
+// Exit code 0 when all functions pass, 1 when one or more fail.
+priv fn exit_code(rows: Vec<Scored>, threshold: f64) -> u8 {
+    if count_failures(rows, threshold) > 0 { 1 } else { 0 }
+}
+
+// Analyze the project from the outline JSON and the LCOV hits. Print the table. Return the exit code.
+pub fn report(project: str, dir: str, json: str, hits: Vec<Hit>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    let defs = load_defs(project, dir, json)?
+    if defs.is_empty() {
+        fail CliError { message: "no functions found in $project" }
+    }
+    let rows = score_all(defs, load_sources(project, defs)?, hits)?
+    emit(render_table(rows, default_threshold()))?
+    exit_code(rows, default_threshold())
+}
+
+// The absolute path of the project. LCOV files can have absolute paths.
+priv fn absolute_root(project: str) -> str needs { std.sys.Env } fails { CliError } {
+    let .Some(pwd) = std.sys.Env.var("PWD") else { fail CliError { message: "PWD is not set" } }
+    std.path.normalize(std.path.join(pwd, project))
+}
+
+priv fn analyze_project(project: str, lcov: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
+    let hits = load_hits(lcov, absolute_root(project)?)?
+    let dir = source_dir(read_text("$project/package.blood")?)
+    report(project, dir, map_text(run_map(project, dir))?, hits)?
+}
+
+// Run the command that the arguments ask for. Return the exit code.
+pub fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
+    match parse_args(args)? {
+        .Help => { emit(usage_text())?; 0 },
+        .Version => { emit(version_text())?; 0 },
+        .Run { project, lcov } => analyze_project(project, lcov)?,
+    }
+}
+
+// Print the error of a failed command to stderr. The exit code is 2.
+pub fn run_main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    try { dispatch(std.os.args())? } catch { CliError { message } => { std.sys.Stdio.eprintln("crap4blood: $message"); 2 } }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { run_main() }
 }

@@ -21,6 +21,10 @@ pub fn first() -> str {
 pub fn Counter.step(c: Counter) -> i64 {
     if c.n > 0 { 1 } else { 0 }
 }
+
+pub fn effects() -> i64 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    1
+}
 '''
 
 
@@ -43,7 +47,14 @@ class BootstrapCrapTest(unittest.TestCase):
         ]
 
     def test_ranges_ignore_literals_and_comments(self):
-        self.assertEqual(function_ranges(SOURCE), [("first", 3, 9), ("Counter.step", 11, 13)])
+        self.assertEqual(function_ranges(SOURCE), [("first", 3, 9), ("Counter.step", 11, 13), ("effects", 15, 17)])
+
+    def test_ranges_skip_needs_and_fails_blocks(self):
+        # The body is the last brace block. The blocks after needs, fails and from are part of the signature.
+        self.assertEqual(
+            function_ranges("fn f() -> u8 needs { A } fails { B } from { } {\n    1\n}\n"),
+            [("f", 1, 3)],
+        )
 
     def test_scores(self):
         lcov = "SF:src/a.blood\nDA:4,1\nDA:8,1\nDA:12,1\nDA:13,0\nend_of_record\n"

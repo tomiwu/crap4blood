@@ -10,6 +10,7 @@
 /dist/
 *.info
 *.lcov
+!/tests/fixtures/*.lcov
 __pycache__/
 node_modules/
 .env

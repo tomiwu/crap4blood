@@ -1,0 +1,104 @@
+namespace crap4blood
+
+fn def(name: str, file: str, kind: str, cc: u64) -> Def {
+    Def { name: name.clone(), file: file.clone(), kind: kind.clone(), cc }
+}
+
+test "decodes the outline and ignores other fields" {
+    let json = "{\"modules\":[],\"outline\":[{\"name\":\"p.f\",\"file\":\"src/a.blood\",\"module\":\"src\",\"kind\":\"fn\",\"visibility\":\"pub\",\"sig\":\"pub fn f()\",\"exprs\":1,\"cc\":3,\"callers\":0,\"callees\":0,\"wrapper\":true}],\"skipped\":0}"
+    let defs = parse_outline(json)?
+    assert defs.len() == 1
+    assert defs[0].name == "p.f"
+    assert defs[0].file == "src/a.blood"
+    assert defs[0].kind == "fn"
+    assert defs[0].cc == 3
+}
+
+test "rejects malformed JSON" {
+    let r = try parse_outline("{\"outline\": [")
+    assert r.is_err()
+}
+
+test "rejects JSON without an outline array" {
+    let r = try parse_outline("{\"other\": 1}")
+    assert r.is_err()
+}
+
+test "rejects an outline item without cc" {
+    let r = try parse_outline("{\"outline\":[{\"name\":\"a\",\"file\":\"b\",\"kind\":\"fn\"}]}")
+    assert r.is_err()
+}
+
+test "source dir comes from the manifest" {
+    assert source_dir("Package {\n    name: \"x\"\n    src: \"lib\"\n}\n") == "lib"
+    assert source_dir("Package { name: \"x\", src: \"lib\" }\n") == "lib"
+    assert source_dir("Package {\n    src: \"lib\" // sources, not tests\n}\n") == "lib"
+    assert source_dir("Package {\n    name: \"x\"\n    src: \"lib\",\n}\n") == "lib"
+}
+
+test "source dir defaults to the package root" {
+    assert source_dir("Package { name: \"x\" }\n") == "."
+    assert source_dir("Package {\n    src: \"\"\n}\n") == "."
+}
+
+test "recognizes test files" {
+    assert is_test_file("src/tests.blood")
+    assert is_test_file("src/a_test.blood")
+    assert is_test_file("src/a_tests.blood")
+    assert is_test_file("src/a_spec.blood")
+    assert !is_test_file("src/a.blood")
+    assert !is_test_file("src/latest.blood")
+}
+
+test "keeps only functions in the source directory" {
+    let defs: Vec<Def> = []
+    defs.push(def("p.f", "src/a.blood", "fn", 1))
+    defs.push(def("p.S", "src/a.blood", "struct", 1))
+    defs.push(def("p.t", "src/a_tests.blood", "fn", 1))
+    defs.push(def("p.o", "other/a.blood", "fn", 1))
+    let kept = select_functions(defs, "src", [])
+    assert kept.len() == 1
+    assert kept[0].name == "p.f"
+}
+
+test "without a source directory it excludes tests, std and nested packages" {
+    let defs: Vec<Def> = []
+    defs.push(def("p.f", "a.blood", "fn", 1))
+    defs.push(def("p.g", "src/b.blood", "fn", 1))
+    defs.push(def("p.h", "tests/c.blood", "fn", 1))
+    defs.push(def("std.i", "std/d.blood", "fn", 1))
+    defs.push(def("n.j", "sub/src/e.blood", "fn", 1))
+    let nested: Vec<str> = ["sub"]
+    let kept = select_functions(defs, ".", nested)
+    assert kept.len() == 2
+    assert kept[0].name == "p.f"
+    assert kept[1].name == "p.g"
+}
+
+test "lists each ancestor directory once" {
+    let defs: Vec<Def> = []
+    defs.push(def("a", "a.blood", "fn", 1))
+    defs.push(def("b", "src/b.blood", "fn", 1))
+    defs.push(def("c", "src/c.blood", "fn", 1))
+    defs.push(def("d", "src/x/d.blood", "fn", 1))
+    defs.push(def("e", "sub/src/e.blood", "fn", 1))
+    assert parent_dirs(defs) == ["src", "src/x", "sub", "sub/src"]
+}
+
+test "nested packages are excluded also in a source directory" {
+    let defs: Vec<Def> = []
+    defs.push(def("p.f", "src/a.blood", "fn", 1))
+    defs.push(def("n.g", "src/sub/b.blood", "fn", 1))
+    let nested: Vec<str> = ["src/sub"]
+    let kept = select_functions(defs, "src", nested)
+    assert kept.len() == 1
+    assert kept[0].name == "p.f"
+}
+
+test "lists each file once" {
+    let defs: Vec<Def> = []
+    defs.push(def("a", "src/b.blood", "fn", 1))
+    defs.push(def("b", "src/a.blood", "fn", 1))
+    defs.push(def("c", "src/b.blood", "fn", 1))
+    assert distinct_files(defs) == ["src/b.blood", "src/a.blood"]
+}
