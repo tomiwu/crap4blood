@@ -10,19 +10,12 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 blood build crap4blood.main --release -o "$tmp/crap4blood"
-
-# The exit code is 1 when a function has CRAP at or above the threshold, and 2 for a tool error.
-status=0
-"$tmp/crap4blood" . --threshold "$threshold" >"$tmp/report" || status=$?
-cat "$tmp/report"
-if [ "$status" -ne 0 ]; then
-  echo "self-crap FAIL: crap4blood exit code $status" >&2
-  exit "$status"
-fi
+# With pipefail, the script stops with the exit code of crap4blood: 1 for a failed function, 2 for a tool error.
+"$tmp/crap4blood" . --threshold "$threshold" | tee "$tmp/report"
 
 # A report without functions is not a pass. The last line is "PASS N functions".
 count="$(sed -n 's/^PASS \([0-9][0-9]*\) functions$/\1/p' "$tmp/report")"
-if [ -z "$count" ] || [ "$count" -eq 0 ]; then
+if [ "${count:-0}" -eq 0 ]; then
   echo "self-crap FAIL: the report has no functions" >&2
   exit 1
 fi
