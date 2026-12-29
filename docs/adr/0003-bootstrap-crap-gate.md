@@ -1,6 +1,6 @@
 # 0003: Use a temporary CRAP gate until the tool can check itself
 
-Status: accepted, 2026-12-27
+Status: superseded by [0004](0004-crap4blood-checks-itself.md), 2026-12-29
 
 ## Context
 

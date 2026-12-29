@@ -6,7 +6,7 @@ crap4blood calculates the CRAP score of each function in a [Blood](https://blood
 CRAP = cc² × (1 − cov)³ + cc
 ```
 
-Status: in development. The command reads coverage from an LCOV file. Running bloodwork by default is not available yet. See [docs/PRD.md](docs/PRD.md).
+Status: in development. The command measures coverage with bloodwork, or reads an LCOV file. crap4blood checks its own code in CI. See [docs/PRD.md](docs/PRD.md).
 
 ## Requirements
 
@@ -88,6 +88,8 @@ A function without coverage data has coverage 0. If the source range of a functi
 ```sh
 bash scripts/precommit.sh
 ```
+
+`scripts/self-crap.sh` builds crap4blood and runs it on this repository. Every function must have a CRAP score below 6.
 
 See [docs/overview.md](docs/overview.md) and [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md).
 

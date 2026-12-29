@@ -75,6 +75,18 @@ def check_e2e_wiring(scripts, precommit_text, ci_text):
     return errors
 
 
+def check_self_crap(script_text, files):
+    """The CRAP gate must run the crap4blood binary. A second implementation of the score is not allowed."""
+    errors = []
+    if '"$tmp/crap4blood"' not in script_text or "blood build crap4blood.main" not in script_text:
+        errors.append("scripts/self-crap.sh: must build and run the crap4blood binary")
+    if re.search(r"python|\.py\b", script_text):
+        errors.append("scripts/self-crap.sh: must not run another CRAP implementation")
+    for name in sorted(f for f in files if re.fullmatch(r"scripts/bootstrap[\w.]*", f)):
+        errors.append(f"{name}: the bootstrap gate is deleted")
+    return errors
+
+
 # Fixtures that scripts/e2e.sh must not find.
 MISSING_ON_PURPOSE = {"none.lcov"}
 
@@ -128,6 +140,9 @@ def main():
     e2e = ROOT / "scripts/e2e.sh"
     if e2e.is_file():
         errors.extend(check_fixtures(e2e.read_text(encoding="utf-8"), files))
+    self_crap = ROOT / "scripts/self-crap.sh"
+    if self_crap.is_file():
+        errors.extend(check_self_crap(self_crap.read_text(encoding="utf-8"), {f for f in files if (ROOT / f).exists()}))
     ci = ROOT / CI_PATH
     precommit = ROOT / "scripts/precommit.sh"
     if ci.is_file() and precommit.is_file():
