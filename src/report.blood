@@ -1,0 +1,105 @@
+namespace crap4blood
+
+priv fn spaces(n: u64, fill: str) -> str {
+    let out = ""
+    for _ in 0..n {
+        out.push(fill)
+    }
+    out
+}
+
+priv fn missing(text: str, width: u64) -> u64 {
+    if text.len() < width { width - text.len() } else { 0 }
+}
+
+pub fn pad_left(text: str, width: u64, fill: str) -> str {
+    let out = spaces(missing(text, width), fill)
+    out.push(text)
+    out
+}
+
+pub fn pad_right(text: str, width: u64) -> str {
+    let out = text.clone()
+    out.push(spaces(missing(text, width), " "))
+    out
+}
+
+// Format a number with `places` decimal digits, rounded half up. `scale` is 10 to the power `places`.
+pub fn fixed(x: f64, scale: u64, places: u64) -> str {
+    let n = (x * scale.to_f64() + 0.5).to_u64()
+    let out = "${n / scale}"
+    if places > 0 {
+        out.push(".")
+        out.push(pad_left("${n % scale}", places, "0"))
+    }
+    out
+}
+
+priv fn cells(r: Scored) -> Vec<str> {
+    [r.file.clone(), "${r.start}", r.name.clone(), "${r.cc}", "${fixed(r.cov * 100.0, 10, 1)}%", fixed(r.crap, 100, 2)]
+}
+
+priv fn header() -> Vec<str> {
+    ["FILE", "LINE", "FUNCTION", "CC", "COV", "CRAP"]
+}
+
+priv fn widths(table: Vec<Vec<str>>) -> Vec<u64> {
+    let out: Vec<u64> = [0, 0, 0, 0, 0, 0]
+    for row in table {
+        for i in 0..row.len() {
+            out[i] = std.num.max(out[i], row[i].len())
+        }
+    }
+    out
+}
+
+// The file and function columns are left-aligned. The number columns are right-aligned.
+priv fn render_cell(text: str, width: u64, column: u64) -> str {
+    if column == 0 || column == 2 { pad_right(text, width) } else { pad_left(text, width, " ") }
+}
+
+priv fn render_row(row: Vec<str>, w: Vec<u64>) -> str {
+    let parts: Vec<str> = []
+    for i in 0..row.len() {
+        parts.push(render_cell(row[i], w[i], i))
+    }
+    std.text.join(parts, "  ")
+}
+
+// Rows with the highest CRAP score first. The file, the start line and the name break ties.
+pub fn sort_rows(rows: Vec<Scored>) -> Vec<Scored> {
+    let out = rows.clone()
+    out.sort_by { (a: Scored, b: Scored) -> std.Ordering =>
+        b.crap.cmp(a.crap).then(a.file.cmp(b.file)).then(a.start.cmp(b.start)).then(a.name.cmp(b.name))
+    }
+    out
+}
+
+pub fn summary(rows: Vec<Scored>, threshold: f64) -> str {
+    let failed = count_failures(rows, threshold)
+    if failed == 0 {
+        "PASS ${rows.len()} functions\n"
+    } else {
+        "FAIL $failed/${rows.len()} functions have CRAP >= ${fixed(threshold, 100, 2)}\n"
+    }
+}
+
+// The table of all rows, sorted, with a summary line. A failing row ends with `FAIL`.
+pub fn render_table(rows: Vec<Scored>, threshold: f64) -> str {
+    let sorted = sort_rows(rows)
+    let table: Vec<Vec<str>> = [header()]
+    for r in sorted {
+        table.push(cells(r))
+    }
+    let w = widths(table)
+    let out = ""
+    for i in 0..table.len() {
+        out.push(render_row(table[i], w))
+        if i > 0 && exceeds(sorted[i - 1].crap, threshold) {
+            out.push("  FAIL")
+        }
+        out.push("\n")
+    }
+    out.push(summary(sorted, threshold))
+    out
+}

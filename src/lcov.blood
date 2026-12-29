@@ -1,0 +1,75 @@
+namespace crap4blood
+
+// Malformed LCOV input. `line` is the 1-based line of the bad record.
+@derive(Copy, Show)
+pub struct LcovError {
+    line: u64
+}
+
+// One `DA:` record. A file can have several records for the same line.
+pub struct Hit {
+    file: str
+    line: u64
+    hits: u64
+}
+
+// Make a path relative to the project root and remove `.` and `..` parts.
+pub fn normalize_path(path: str, root: str) -> str {
+    let prefix = "$root/"
+    let rel = if path.starts_with(prefix) { path[prefix.len()..path.len()].clone() } else { path.clone() }
+    std.path.normalize(rel)
+}
+
+priv fn parse_count(text: str, number: u64) -> u64 fails { LcovError } {
+    try { std.num.parse_u64(text.trim())? } catch { _ => fail LcovError { line: number } }
+}
+
+// Read `line,hits[,checksum]` of a `DA:` record.
+priv fn parse_da(rest: str, number: u64) -> (u64, u64) fails { LcovError } {
+    let parts = rest.split(",")
+    if parts.len() < 2 || parts.len() > 3 {
+        fail LcovError { line: number }
+    }
+    let line = parse_count(parts[0], number)?
+    if line < 1 {
+        fail LcovError { line: number }
+    }
+    (line, parse_count(parts[1], number)?)
+}
+
+priv fn parse_sf(rest: str, root: str, number: u64) -> str fails { LcovError } {
+    if rest.trim().is_empty() {
+        fail LcovError { line: number }
+    }
+    normalize_path(rest.trim(), root)
+}
+
+priv fn parse_hit(rest: str, current: str, number: u64) -> Hit fails { LcovError } {
+    if current.is_empty() {
+        fail LcovError { line: number }
+    }
+    let rec = parse_da(rest, number)?
+    Hit { file: current.clone(), line: rec.0, hits: rec.1 }
+}
+
+// Read one record line. Return the file that the next `DA:` records belong to. An empty text means no file.
+priv fn read_record(raw: str, current: str, root: str, number: u64, mut out: Vec<Hit>) -> str fails { LcovError } {
+    if raw.starts_with("SF:") {
+        return parse_sf(raw[3..raw.len()].clone(), root, number)?
+    }
+    if raw.starts_with("DA:") {
+        out.push(parse_hit(raw[3..raw.len()].clone(), current, number)?)
+    }
+    if raw == "end_of_record" { "" } else { current.clone() }
+}
+
+// Read LCOV text. Other valid record types are ignored. A `DA:` record must follow an `SF:` record.
+pub fn parse_lcov(text: str, root: str) -> Vec<Hit> fails { LcovError } {
+    let out: Vec<Hit> = []
+    let current = ""
+    let lines = text.lines()
+    for i in 0..lines.len() {
+        current = read_record(lines[i].trim(), current, root, i + 1, mut out)?
+    }
+    out
+}

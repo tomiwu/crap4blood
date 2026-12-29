@@ -1,0 +1,79 @@
+namespace crap4blood
+
+test "full coverage gives the complexity" {
+    assert crap_score(5, 1.0) == 5.0
+}
+
+test "no coverage gives cc squared plus cc" {
+    assert crap_score(3, 0.0) == 12.0
+}
+
+test "partial coverage" {
+    assert crap_score(4, 0.5) == 4.0 * 4.0 * 0.125 + 4.0
+}
+
+test "a score equal to the threshold fails" {
+    assert exceeds(6.0, 6.0)
+    assert exceeds(6.5, 6.0)
+    assert !exceeds(5.99, 6.0)
+}
+
+test "default threshold is 6" {
+    assert default_threshold() == 6.0
+}
+
+test "counts the failing rows" {
+    let rows: Vec<Scored> = []
+    rows.push(Scored { file: "a", start: 1, name: "a.f", cc: 1, cov: 1.0, crap: 1.0 })
+    rows.push(Scored { file: "a", start: 5, name: "a.g", cc: 3, cov: 0.0, crap: 12.0 })
+    rows.push(Scored { file: "a", start: 9, name: "a.h", cc: 6, cov: 1.0, crap: 6.0 })
+    assert count_failures(rows, 6.0) == 2
+}
+
+fn src_def(name: str, cc: u64) -> Def {
+    Def { name: name.clone(), file: "src/a.blood", kind: "fn", cc }
+}
+
+fn a_hit(line: u64, hits: u64) -> Hit {
+    Hit { file: "src/a.blood", line, hits }
+}
+
+fn source() -> Vec<Source> {
+    let text = "namespace p\n\npub fn f() -> u8 {\n    1\n}\n\npub fn g(a: bool) -> u8 {\n    if a { 1 } else { 2 }\n}\n"
+    [Source { file: "src/a.blood", text }]
+}
+
+test "analyze scores each function from its coverage" {
+    let defs: Vec<Def> = [src_def("p.f", 1), src_def("p.g", 2)]
+    let hits: Vec<Hit> = [a_hit(3, 1), a_hit(4, 1), a_hit(5, 1), a_hit(7, 1), a_hit(8, 0), a_hit(9, 1)]
+    let rows = analyze(defs, source(), hits)?
+    assert rows.len() == 2
+    assert rows[0].name == "p.f"
+    assert rows[0].start == 3
+    assert rows[0].crap == 1.0
+    assert rows[1].start == 7
+    assert rows[1].cov == 2.0 / 3.0
+}
+
+test "analyze gives coverage 0 without coverage data" {
+    let defs: Vec<Def> = [src_def("p.g", 2)]
+    let none: Vec<Hit> = []
+    let rows = analyze(defs, source(), none)?
+    assert rows[0].cov == 0.0
+    assert rows[0].crap == 6.0
+}
+
+test "analyze fails when a range is missing" {
+    let defs: Vec<Def> = [src_def("p.missing", 1)]
+    let none: Vec<Hit> = []
+    let r = try analyze(defs, source(), none)
+    assert r.is_err()
+}
+
+test "analyze fails when the source is missing" {
+    let defs: Vec<Def> = [src_def("p.f", 1)]
+    let none: Vec<Hit> = []
+    let nosrc: Vec<Source> = []
+    let r = try analyze(defs, nosrc, none)
+    assert r is .Err(e) && "$e" == "RangeError.NoSource { file: src/a.blood }"
+}

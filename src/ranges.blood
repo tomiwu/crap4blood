@@ -1,0 +1,454 @@
+namespace crap4blood
+
+// Errors while a function range is searched.
+@derive(Show)
+pub enum RangeError {
+    Unterminated { line: u64 }
+    NotFound { name: str }
+    Ambiguous { name: str }
+    NoSource { file: str }
+}
+
+// The first and last line of a function, inclusive. `name` is the declared name, for example `Point.area`.
+@derive(Eq, Show)
+pub struct FnRange {
+    name: str
+    start: u64
+    end: u64
+}
+
+// One source file with its text.
+pub struct Source {
+    file: str
+    text: str
+}
+
+// Covered and measured lines of a function.
+@derive(Copy)
+pub struct Cov {
+    covered: u64
+    measured: u64
+}
+
+pub struct Token {
+    text: str
+    line: u64
+}
+
+@derive(Copy)
+priv struct Scan {
+    end: u64
+    skip: bool
+    lit: bool
+}
+
+priv struct NameAt {
+    name: str
+    next: u64
+}
+
+@derive(Copy)
+priv enum Step {
+    Body
+    Stop
+    Skip
+    Next
+}
+
+const NL: u8 = 10
+const QUOTE: u8 = 34
+const HASH: u8 = 35
+const APOS: u8 = 39
+const BSLASH: u8 = 92
+const UNDERSCORE: u8 = 95
+
+// ---- Tokens ----
+
+priv fn at(src: str, i: u64) -> u8 {
+    if i < src.len() { src.byte(i) } else { 0 }
+}
+
+priv fn starts(src: str, i: u64, text: str) -> bool {
+    i + text.len() <= src.len() && src[i..i + text.len()] == text
+}
+
+priv fn in_range(c: u8, lo: u8, hi: u8) -> bool {
+    c >= lo && c <= hi
+}
+
+priv fn is_alpha(c: u8) -> bool {
+    in_range(c, 65, 90) || in_range(c, 97, 122) || c == UNDERSCORE || c >= 128
+}
+
+// A word has letters, digits, `_` and `#`. The `#` belongs to raw names such as `r#test`.
+priv fn is_word(c: u8) -> bool {
+    is_alpha(c) || in_range(c, 48, 57) || c == HASH
+}
+
+priv fn is_space(c: u8) -> bool {
+    c == 32 || in_range(c, 9, 13)
+}
+
+priv fn line_at(src: str, index: u64) -> u64 {
+    1 + count_lines(src, 0, index)
+}
+
+priv fn count_lines(src: str, from: u64, to: u64) -> u64 {
+    let n = 0u64
+    for i in from..to {
+        if src.byte(i) == NL {
+            n = n + 1
+        }
+    }
+    n
+}
+
+priv fn find_text(src: str, needle: str, from: u64) -> u64 fails { RangeError } {
+    try { src.find_from(needle, from)? } catch { _ => fail RangeError.Unterminated { line: line_at(src, from) } }
+}
+
+priv fn line_end(src: str, i: u64) -> u64 {
+    src.find_from("\n", i) ?? src.len()
+}
+
+priv fn escape_step(src: str, j: u64) -> u64 {
+    if at(src, j) == BSLASH { j + 2 } else { j + 1 }
+}
+
+// The index after the closing text. A backslash escapes the next byte.
+priv fn find_close(src: str, from: u64, close: str) -> u64 fails { RangeError } {
+    loop (j: u64 = from) {
+        if j >= src.len() {
+            fail RangeError.Unterminated { line: line_at(src, from) }
+        }
+        if starts(src, j, close) {
+            break j + close.len()
+        }
+        continue(escape_step(src, j))
+    }
+}
+
+// `i` is at the opening quote. Handles `"` and `"""`.
+priv fn string_end(src: str, i: u64) -> u64 fails { RangeError } {
+    let quote = if starts(src, i, "\"\"\"") { "\"\"\"" } else { "\"" }
+    find_close(src, i + quote.len(), quote)?
+}
+
+// `i` is at the opening apostrophe of a character literal such as 'a', '\n' or '\u{41}'.
+priv fn char_end(src: str, i: u64) -> u64 fails { RangeError } {
+    let from = if at(src, i + 1) == BSLASH { i + 3 } else { i + 1 }
+    find_text(src, "'", from)? + 1
+}
+
+priv fn count_hashes(src: str, from: u64) -> u64 {
+    let n = 0u64
+    while at(src, from + n) == HASH {
+        n = n + 1
+    }
+    n
+}
+
+// `i` is at `r`. A raw string is `r"..."` or `r#"..."#` with any number of `#`.
+priv fn raw_end(src: str, i: u64) -> Option<u64> fails { RangeError } {
+    let hashes = count_hashes(src, i + 1)
+    if at(src, i + 1 + hashes) != QUOTE {
+        return .None
+    }
+    let close = "\""
+    for _ in 0..hashes {
+        close.push("#")
+    }
+    .Some(find_text(src, close, i + 2 + hashes)? + close.len())
+}
+
+priv fn prefixed_end(src: str, i: u64) -> Option<u64> fails { RangeError } {
+    if at(src, i) == 98 && at(src, i + 1) == QUOTE {
+        return .Some(string_end(src, i + 1)?)
+    }
+    if at(src, i) == 114 {
+        return raw_end(src, i)?
+    }
+    .None
+}
+
+// The end of a string, character or raw string literal that starts at `i`.
+priv fn literal_end(src: str, i: u64) -> Option<u64> fails { RangeError } {
+    if at(src, i) == QUOTE {
+        return .Some(string_end(src, i)?)
+    }
+    if at(src, i) == APOS {
+        return .Some(char_end(src, i)?)
+    }
+    prefixed_end(src, i)?
+}
+
+priv fn word_end(src: str, i: u64) -> u64 {
+    let j = i
+    while is_word(at(src, j)) {
+        j = j + 1
+    }
+    j
+}
+
+priv fn scan_word(src: str, i: u64) -> Scan {
+    if is_word(at(src, i)) {
+        Scan { end: word_end(src, i), skip: false, lit: false }
+    } else {
+        Scan { end: i + 1, skip: false, lit: false }
+    }
+}
+
+priv fn scan_code(src: str, i: u64) -> Scan fails { RangeError } {
+    let lit = literal_end(src, i)?
+    if lit is .Some(end) {
+        return Scan { end, skip: false, lit: true }
+    }
+    scan_word(src, i)
+}
+
+// Scan the token that starts at `i`: space, comment, literal, word or one punctuation byte.
+priv fn scan(src: str, i: u64) -> Scan fails { RangeError } {
+    if is_space(at(src, i)) {
+        return Scan { end: i + 1, skip: true, lit: false }
+    }
+    if starts(src, i, "//") {
+        return Scan { end: line_end(src, i), skip: true, lit: false }
+    }
+    scan_code(src, i)?
+}
+
+priv fn token_text(src: str, i: u64, s: Scan) -> str {
+    if s.lit { "<literal>" } else { src[i..s.end].clone() }
+}
+
+// Split Blood source into tokens. Comments and spaces are dropped. Each literal is one token.
+pub fn tokenize(src: str) -> Vec<Token> fails { RangeError } {
+    let out: Vec<Token> = []
+    let line = 1u64
+    let i = 0u64
+    while i < src.len() {
+        let s = scan(src, i)?
+        if !s.skip {
+            out.push(Token { text: token_text(src, i, s), line })
+        }
+        line = line + count_lines(src, i, s.end)
+        i = s.end
+    }
+    out
+}
+
+// ---- Function ranges ----
+
+priv fn is_ident(text: str) -> bool {
+    !text.is_empty() && is_alpha(text.byte(0))
+}
+
+priv fn is_name_token(tokens: Vec<Token>, i: u64) -> bool {
+    i < tokens.len() && is_ident(tokens[i].text)
+}
+
+// Read a name such as `area` or `Point.area` after `fn`.
+priv fn read_name(tokens: Vec<Token>, i: u64) -> Option<NameAt> {
+    if !is_name_token(tokens, i) {
+        return .None
+    }
+    let name = tokens[i].text.clone()
+    let j = i + 1
+    while j + 1 < tokens.len() && tokens[j].text == "." {
+        name.push(".")
+        name.push(tokens[j + 1].text)
+        j = j + 2
+    }
+    .Some(NameAt { name, next: j })
+}
+
+priv fn has_params(tokens: Vec<Token>, i: u64) -> bool {
+    i < tokens.len() && (tokens[i].text == "(" || tokens[i].text == "<")
+}
+
+priv fn is_clause(text: str) -> bool {
+    text == "needs" || text == "fails" || text == "from" || text == "ensures"
+}
+
+priv fn is_stop(text: str) -> bool {
+    text == ";" || text == "}" || text == "="
+}
+
+priv fn paren_delta(text: str) -> i64 {
+    if text == "(" || text == "[" { 1 } else if text == ")" || text == "]" { -1 } else { 0 }
+}
+
+priv fn brace_delta(text: str) -> i64 {
+    if text == "{" { 1 } else if text == "}" { -1 } else { 0 }
+}
+
+// The index of the brace that closes the brace at `open`.
+priv fn close_index(tokens: Vec<Token>, open: u64) -> u64 fails { RangeError } {
+    loop (j: u64 = open, depth: i64 = 0) {
+        if j >= tokens.len() {
+            fail RangeError.Unterminated { line: tokens[open].line }
+        }
+        let d = depth + brace_delta(tokens[j].text)
+        if d == 0 {
+            break j
+        }
+        continue(j + 1, d)
+    }
+}
+
+priv fn token_step(tokens: Vec<Token>, j: u64) -> Step {
+    let text = tokens[j].text.clone()
+    if text == "{" {
+        return if is_clause(tokens[j - 1].text) { .Skip } else { .Body }
+    }
+    if is_stop(text) { .Stop } else { .Next }
+}
+
+// Classify the token `j`. Only a token outside parentheses can start the body or end the search.
+priv fn step_at(tokens: Vec<Token>, j: u64, depth: i64) -> Step {
+    if j >= tokens.len() {
+        return .Stop
+    }
+    if depth != 0 {
+        return .Next
+    }
+    token_step(tokens, j)
+}
+
+// Find the `{` of the function body after the parameters. A `{` after `needs`, `fails` or `from` is part of
+// the signature.
+priv fn find_body(tokens: Vec<Token>, from: u64) -> Option<u64> fails { RangeError } {
+    loop (j: u64 = from, depth: i64 = 0) {
+        match step_at(tokens, j, depth) {
+            .Body => break .Some(j),
+            .Stop => break .None,
+            .Skip => continue(close_index(tokens, j)? + 1, depth),
+            .Next => continue(j + 1, depth + paren_delta(tokens[j].text)),
+        }
+    }
+}
+
+// The range of the function declared at the `fn` token `i`. A declaration without a body gives `.None`.
+priv fn fn_range(tokens: Vec<Token>, i: u64) -> Option<FnRange> fails { RangeError } {
+    let .Some(n) = read_name(tokens, i + 1) else { return .None }
+    if !has_params(tokens, n.next) {
+        return .None
+    }
+    let .Some(body) = find_body(tokens, n.next)? else { return .None }
+    let close = close_index(tokens, body)?
+    .Some(FnRange { name: n.name.clone(), start: tokens[i].line, end: tokens[close].line })
+}
+
+// Find every function and method with a body.
+pub fn find_ranges(tokens: Vec<Token>) -> Vec<FnRange> fails { RangeError } {
+    let out: Vec<FnRange> = []
+    for i in 0..tokens.len() {
+        if tokens[i].text == "fn" {
+            if fn_range(tokens, i)? is .Some(r) {
+                out.push(r)
+            }
+        }
+    }
+    out
+}
+
+pub fn source_ranges(src: str) -> Vec<FnRange> fails { RangeError } {
+    find_ranges(tokenize(src)?)?
+}
+
+// ---- Matching and coverage ----
+
+priv fn matches_name(name: str, r: FnRange) -> bool {
+    name == r.name || name.ends_with(".${r.name}")
+}
+
+priv fn dots(text: str) -> u64 {
+    text.split(".").len()
+}
+
+priv fn candidates(name: str, ranges: Vec<FnRange>) -> Vec<FnRange> {
+    let out: Vec<FnRange> = []
+    for r in ranges {
+        if matches_name(name, r) {
+            out.push(r.clone())
+        }
+    }
+    out
+}
+
+priv fn most_specific(found: Vec<FnRange>) -> Vec<FnRange> {
+    let best = 0u64
+    for r in found {
+        best = std.num.max(best, dots(r.name))
+    }
+    let out: Vec<FnRange> = []
+    for r in found {
+        if dots(r.name) == best {
+            out.push(r.clone())
+        }
+    }
+    out
+}
+
+// Find the range of the outline name `name`, for example `crap4blood.Point.area`.
+pub fn find_range(name: str, ranges: Vec<FnRange>) -> FnRange fails { RangeError } {
+    let found = most_specific(candidates(name, ranges))
+    if found.is_empty() {
+        fail RangeError.NotFound { name: name.clone() }
+    }
+    if found.len() > 1 {
+        fail RangeError.Ambiguous { name: name.clone() }
+    }
+    found[0].clone()
+}
+
+priv fn contains_line(r: FnRange, line: u64) -> bool {
+    line >= r.start && line <= r.end
+}
+
+priv fn is_nested_in(inner: FnRange, outer: FnRange) -> bool {
+    inner.start >= outer.start && inner.end <= outer.end && (inner.start != outer.start || inner.end != outer.end)
+}
+
+priv fn in_nested(line: u64, r: FnRange, ranges: Vec<FnRange>) -> bool {
+    for x in ranges {
+        if is_nested_in(x, r) && contains_line(x, line) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn counts_for(h: Hit, file: str, r: FnRange, ranges: Vec<FnRange>) -> bool {
+    h.file == file && contains_line(r, h.line) && !in_nested(h.line, r, ranges)
+}
+
+// Add the hits of the lines that belong to the function `r` in `file`. Duplicate records add up.
+priv fn merge_hits(hits: Vec<Hit>, file: str, r: FnRange, ranges: Vec<FnRange>) -> Map<u64, u64> {
+    let lines: Map<u64, u64> = Map.new()
+    for h in hits {
+        if counts_for(h, file, r, ranges) {
+            let before = lines.lookup(h.line) ?? 0
+            lines.insert(h.line, before + h.hits)
+        }
+    }
+    lines
+}
+
+// Coverage of the function `r` in `file`. Lines of nested functions do not count.
+pub fn function_cov(hits: Vec<Hit>, file: str, r: FnRange, ranges: Vec<FnRange>) -> Cov {
+    let lines = merge_hits(hits, file, r, ranges)
+    let covered = 0u64
+    for line in lines.keys_view() {
+        let n = lines.lookup(line) ?? 0
+        if n > 0 {
+            covered = covered + 1
+        }
+    }
+    Cov { covered, measured: lines.len() }
+}
+
+// Line coverage from 0 to 1. A function without measured lines has coverage 0.
+pub fn fraction(c: Cov) -> f64 {
+    if c.measured == 0 { 0.0 } else { c.covered.to_f64() / c.measured.to_f64() }
+}

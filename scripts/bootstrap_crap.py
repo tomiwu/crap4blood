@@ -81,6 +81,22 @@ def tokenize(src):
     return tokens
 
 
+SIGNATURE_CLAUSES = ("needs", "fails", "from")
+
+
+def matching_brace(tokens, start):
+    """Return the index of the brace that closes the brace at `start`."""
+    depth = 0
+    for k in range(start, len(tokens)):
+        if tokens[k][0] == "{":
+            depth += 1
+        elif tokens[k][0] == "}":
+            depth -= 1
+            if depth == 0:
+                return k
+    raise GateError(f"unterminated brace at line {tokens[start][1]}")
+
+
 def function_ranges(src):
     """Find each function body. Return a list of (declared name, start line, end line)."""
     tokens = tokenize(src)
@@ -106,6 +122,8 @@ def function_ranges(src):
                 depth += 1
             elif t in (")", "]"):
                 depth -= 1
+            elif depth == 0 and t == "{" and tokens[j - 1][0] in SIGNATURE_CLAUSES:
+                j = matching_brace(tokens, j)
             elif depth == 0 and t == "{":
                 body = j
                 break
