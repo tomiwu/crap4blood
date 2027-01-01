@@ -77,7 +77,7 @@ installRedactedConsole();
 
 const MAX_ITERATIONS = Number(process.env.MAX_ITERATIONS ?? "10");
 const MAX_FIX_ATTEMPTS = Number(process.env.MAX_FIX_ATTEMPTS ?? "3");
-const CLAUDE_MODEL = process.env.CLAUDE_MODEL ?? "claude-sonnet-5-5";
+const CLAUDE_MODEL = process.env.CLAUDE_MODEL ?? "claude-opus-5-6";
 const AUTO_MERGE = process.env.AUTO_MERGE !== "0"; // Owner rule 2026-12-06: merge when required checks are green. AUTO_MERGE=0 waits.
 const BASE_BRANCH = process.env.BASE_BRANCH ?? "main";
 // Optional second Claude model. A Claude limit skips it (the limit is shared).

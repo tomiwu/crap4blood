@@ -24,22 +24,8 @@ pub fn path_rules(flavor: std.path.PathFlavor) -> PathRules {
     }
 }
 
-priv struct Split {
-    prefix: str
-    rest: str
-}
-
-priv fn lower_ascii(b: u8) -> u8 {
-    if b >= 65 && b <= 90 { b + 32 } else { b }
-}
-
-priv fn is_drive(path: str) -> bool {
-    if path.len() < 2 || path.byte(1) != 58 {
-        return false
-    }
-    let letter = lower_ascii(path.byte(0))
-    letter >= 97 && letter <= 122
-}
+const SLASH: u8 = 47
+const COLON: u8 = 58
 
 priv fn unc_prefix(path: str) -> str {
     let parts = path.split("/")
@@ -50,19 +36,17 @@ priv fn unc_prefix(path: str) -> str {
     }
 }
 
-priv fn split_root(path: str) -> Split {
-    let prefix = if is_drive(path) { path[0..2].clone() } else { unc_prefix(path) }
-    let rest = path[prefix.len()..path.len()].clone()
-    Split { prefix, rest }
-}
-
-priv fn extended_unc(path: str) -> bool {
-    fold_case(path, .Windows).starts_with("//?/unc/")
+priv fn windows_prefix(path: str) -> str {
+    if byte_at(path, 1) == COLON && in_range(std.text.ascii_lower(path.byte(0)), 97, 122) {
+        path[0..2].clone()
+    } else {
+        unc_prefix(path)
+    }
 }
 
 priv fn windows_slashes(path: str) -> str {
     let slashed = path.replace("\\", "/")
-    if extended_unc(slashed) {
+    if std.text.ascii_lower_str(slashed).starts_with("//?/unc/") {
         "//${slashed[8..slashed.len()]}"
     } else if slashed.starts_with("//?/") {
         slashed[4..slashed.len()].clone()
@@ -72,10 +56,10 @@ priv fn windows_slashes(path: str) -> str {
 }
 
 priv fn join_windows(base: str, path: str) -> str {
-    if !split_root(path).prefix.is_empty() {
+    if !windows_prefix(path).is_empty() {
         path.clone()
     } else if path.starts_with("/") {
-        "${split_root(base).prefix}$path"
+        "${windows_prefix(base)}$path"
     } else {
         "$base/$path"
     }
@@ -83,32 +67,15 @@ priv fn join_windows(base: str, path: str) -> str {
 
 // A path with a drive and no separator (`C:a`) has no fixed place, so it stays unchanged and matches no file.
 priv fn clean_windows(path: str) -> str {
-    let s = split_root(path)
-    if s.prefix.is_empty() {
-        std.path.normalize(path)
-    } else if s.rest.starts_with("/") {
-        "${s.prefix}${std.path.normalize(s.rest)}"
-    } else {
-        path.clone()
-    }
+    let prefix = windows_prefix(path)
+    if !prefix.is_empty() && byte_at(path, prefix.len()) != SLASH { return path.clone() }
+    "$prefix${std.path.normalize(path[prefix.len()..path.len()].clone())}"
 }
-
-const UPPER: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-const LOWER: str = "abcdefghijklmnopqrstuvwxyz"
 
 priv fn fold_case(text: str, rules: PathRules) -> str {
     match rules {
         .Posix => text.clone(),
-        .Windows => Vec<u64>.from_fn(26) { i => i }.fold(text.clone()) { acc, i =>
-            acc.replace(UPPER[i..i + 1], LOWER[i..i + 1])
-        },
-    }
-}
-
-priv fn lcov_slashes(path: str, rules: PathRules) -> str {
-    match rules {
-        .Posix => path.replace("\\", "/"),
-        .Windows => windows_slashes(path),
+        .Windows => std.text.ascii_lower_str(text),
     }
 }
 
@@ -134,7 +101,7 @@ pub fn project_root(cwd: str, project: str, rules: PathRules) -> str {
 // The `..` parts go first, so `/root/../other/a` stays outside the root.
 pub fn normalize_path(path: str, root: str, rules: PathRules) -> str {
     let base = join_clean(slash_file(root, rules), ".", rules)
-    let clean = join_clean(base, lcov_slashes(path, rules), rules)
+    let clean = join_clean(base, slash_file(path, rules).replace("\\", "/"), rules)
     let prefix = if base.ends_with("/") { base.clone() } else { "$base/" }
     if fold_case(clean, rules).starts_with(fold_case(prefix, rules)) {
         clean[prefix.len()..clean.len()].clone()
@@ -151,25 +118,22 @@ pub struct Alias {
 priv fn is_absolute(file: str, rules: PathRules) -> bool {
     match rules {
         .Posix => file.starts_with("/"),
-        .Windows => { let s = split_root(file); !s.prefix.is_empty() && s.rest.starts_with("/") },
+        .Windows => {
+            let prefix = windows_prefix(file)
+            !prefix.is_empty() && byte_at(file, prefix.len()) == SLASH
+        },
     }
 }
 
 pub fn outside_files(hits: Vec<Hit>, rules: PathRules) -> Vec<str> {
-    let files = [h.file.clone() for h in hits if is_absolute(h.file, rules)]
-    [files[i].clone() for i in 0..files.len() if files.find_index { x => x == files[i] } == .Some(i)]
-}
-
-priv fn relocated(h: Hit, aliases: Vec<Alias>, root: str, rules: PathRules) -> Hit {
-    let file = match (aliases.find { a => a.from == h.file }) {
-        .Some(a) => normalize_path(a.to, root, rules),
-        .None => h.file.clone(),
-    }
-    Hit { file, line: h.line, hits: h.hits }
+    first_occurrences([h.file.clone() for h in hits if is_absolute(h.file, rules)])
 }
 
 pub fn relocate_hits(hits: Vec<Hit>, aliases: Vec<Alias>, root: str, rules: PathRules) -> Vec<Hit> {
-    [relocated(h, aliases, root, rules) for h in hits]
+    [match (aliases.find { a => a.from == h.file }) {
+        .Some(a) => Hit { file: normalize_path(a.to, root, rules), ..h },
+        .None => h.clone(),
+    } for h in hits]
 }
 
 // A hit gets the spelling of the matching source file, so that the lookup by name works for Windows names.
@@ -179,7 +143,7 @@ priv fn source_spelling(file: str, files: Vec<str>, rules: PathRules) -> str {
 }
 
 pub fn align_hits(hits: Vec<Hit>, files: Vec<str>, rules: PathRules) -> Vec<Hit> {
-    [Hit { file: source_spelling(h.file, files, rules), line: h.line, hits: h.hits } for h in hits]
+    [Hit { file: source_spelling(h.file, files, rules), ..h } for h in hits]
 }
 
 priv fn parse_count(text: str, number: u64) -> u64 fails { LcovError } {
@@ -199,26 +163,19 @@ priv fn parse_hit(rest: str, file: str, number: u64) -> Hit fails { LcovError } 
     Hit { file: file.clone(), line, hits: parse_count(parts[1], number)? }
 }
 
-priv struct Records {
-    file: str
-    hits: Vec<Hit>
-}
-
-priv fn read_record(raw: str, move state: Records, root: str, rules: PathRules, number: u64) -> Records fails { LcovError } {
-    if raw.starts_with("SF:") {
-        Records { file: parse_sf(raw[3..raw.len()].clone(), root, rules, number)?, hits: state.hits }
-    } else if raw.starts_with("DA:") {
-        state.hits.push(parse_hit(raw[3..raw.len()].clone(), state.file, number)?)
-        state
-    } else {
-        Records { file: if raw == "end_of_record" { "" } else { state.file }, hits: state.hits }
-    }
-}
-
 pub fn parse_lcov(text: str, root: str, rules: PathRules) -> Vec<Hit> fails { LcovError } {
     let lines = without_bom(text).lines()
-    loop (i: u64 = 0, state: Records = Records { file: "", hits: [] }) {
-        if i == lines.len() { break state.hits }
-        continue(i + 1, read_record(lines[i].trim(), move state, root, rules, i + 1)?)
+    let file = ""
+    let hits: Vec<Hit> = []
+    for i in 0..lines.len() {
+        let record = lines[i].trim()
+        if record.starts_with("SF:") {
+            file = parse_sf(record[3..record.len()], root, rules, i + 1)?
+        } else if record.starts_with("DA:") {
+            hits.push(parse_hit(record[3..record.len()], file, i + 1)?)
+        } else if record == "end_of_record" {
+            file = ""
+        }
     }
+    hits
 }
