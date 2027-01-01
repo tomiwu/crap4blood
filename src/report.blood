@@ -1,41 +1,19 @@
 namespace crap4blood
 
-priv fn missing_padding(text: str, width: u64) -> u64 {
-    if text.len() < width { width - text.len() } else { 0 }
-}
-
-pub fn pad_left(text: str, width: u64, fill: str) -> str {
-    "${std.text.repeat(fill, missing_padding(text, width))}$text"
-}
-
-pub fn pad_right(text: str, width: u64) -> str {
-    "$text${std.text.repeat(" ", missing_padding(text, width))}"
+priv fn padding(text: str, width: u64, fill: str) -> str {
+    std.text.repeat(fill, std.num.max(text.len(), width) - text.len())
 }
 
 // Round half up. `scale` is 10 to the power `places`.
 pub fn fixed(x: f64, scale: u64, places: u64) -> str {
     let n = (x * scale.to_f64() + 0.5).to_u64()
-    if places > 0 { "${n / scale}.${pad_left("${n % scale}", places, "0")}" } else { "${n / scale}" }
+    let digits = "${n % scale}"
+    if places > 0 { "${n / scale}.${padding(digits, places, "0")}$digits" } else { "${n / scale}" }
 }
 
-priv fn cells(r: Scored) -> Vec<str> {
-    [r.file.clone(), "${r.start}", r.name.clone(), "${r.cc}", "${fixed(r.coverage * 100.0, 10, 1)}%", fixed(r.crap, 100, 2)]
-}
-
-priv fn header() -> Vec<str> {
-    ["FILE", "LINE", "FUNCTION", "CC", "COV", "CRAP"]
-}
-
-priv fn widths(table: Vec<Vec<str>>) -> Vec<u64> {
-    Vec<u64>.from_fn(6) { i => table.fold(0u64) { acc, row => std.num.max(acc, row[i].len()) } }
-}
-
-priv fn render_cell(text: str, width: u64, column: u64) -> str {
-    if column == 0 || column == 2 { pad_right(text, width) } else { pad_left(text, width, " ") }
-}
-
-priv fn render_row(row: Vec<str>, w: Vec<u64>) -> str {
-    std.text.join(Vec<str>.from_fn(row.len()) { i => render_cell(row[i], w[i], i) }, "  ")
+priv fn render_row(r: Vec<str>, widths: Vec<u64>) -> str {
+    let p = [padding(r[i], widths[i], " ") for i in 0..widths.len()]
+    "${r[0]}${p[0]}  ${p[1]}${r[1]}  ${r[2]}${p[2]}  ${p[3]}${r[3]}  ${p[4]}${r[4]}  ${p[5]}${r[5]}${r[6]}\n"
 }
 
 pub fn sort_rows(rows: Vec<Scored>) -> Vec<Scored> {
@@ -55,17 +33,16 @@ pub fn summary(rows: Vec<Scored>, threshold: f64) -> str {
     }
 }
 
-priv fn fail_mark(i: u64, sorted: Vec<Scored>, threshold: f64) -> str {
-    if i > 0 && exceeds(sorted[i - 1].crap, threshold) { "  FAIL" } else { "" }
-}
-
 pub fn render_table(rows: Vec<Scored>, threshold: f64) -> str {
     let sorted = sort_rows(rows)
-    let table: Vec<Vec<str>> = [header()]
-    table.append_move([cells(r) for r in sorted])
-    let w = widths(table)
-    let lines = ["${render_row(table[i], w)}${fail_mark(i, sorted, threshold)}\n" for i in 0..table.len()]
-    "${std.text.join(lines, "")}${summary(sorted, threshold)}"
+    let table: Vec<Vec<str>> = [["FILE", "LINE", "FUNCTION", "CC", "COV", "CRAP", ""]]
+    for r in sorted {
+        let coverage = "${fixed(r.coverage * 100.0, 10, 1)}%"
+        let mark = if exceeds(r.crap, threshold) { "  FAIL" } else { "" }
+        table.push([r.file.clone(), "${r.start}", r.name.clone(), "${r.cc}", coverage, fixed(r.crap, 100, 2), mark])
+    }
+    let widths = Vec<u64>.from_fn(6) { i => table.fold(0u64) { acc, row => std.num.max(acc, row[i].len()) } }
+    "${std.text.join([render_row(row, widths) for row in table], "")}${summary(sorted, threshold)}"
 }
 
 @derive(Copy, Eq, Show)
