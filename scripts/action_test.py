@@ -108,6 +108,8 @@ class ActionTest(unittest.TestCase):
         output.write_text("")
         with mock.patch.dict(os.environ, {**env, "GITHUB_OUTPUT": str(output)}), mock.patch.object(action, "fetch", self.fetch), \
                 contextlib.redirect_stdout(self.stdout), contextlib.redirect_stderr(self.stderr):
+            if "CRAP4BLOOD_TEST_RELEASE_URL" not in env:
+                os.environ.pop("CRAP4BLOOD_TEST_RELEASE_URL", None)
             code = action.main([name])
         return code, dict(line.split("=", 1) for line in output.read_text().splitlines())
 
@@ -240,6 +242,11 @@ class DownloadTest(ActionTest):
         for url in ["", "http://127.0.0.1", "https://127.0.0.1:80", "http://localhost:80", "http://127.0.0.1:80/x", "http://127.0.0.1:80@example.com", "http://127.0.0.1:80\n"]:
             with self.subTest(url=url):
                 self.assert_stops("CRAP4BLOOD_TEST_RELEASE_URL", CRAP4BLOOD_TEST_RELEASE_URL=url)
+
+    def test_an_ambient_test_url_does_not_change_the_download(self):
+        with mock.patch.dict(os.environ, {"CRAP4BLOOD_TEST_RELEASE_URL": "http://127.0.0.1:1"}):
+            self.assertEqual(self.run_action()[0], 0)
+        self.assertEqual(self.fetched[-1], self.linux)
 
 
 class AnalysisTest(ActionTest):
