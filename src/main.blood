@@ -90,7 +90,7 @@ priv fn read_text(path: str) -> str needs { std.sys.Fs } fails { CliError } {
 
 priv fn load_hits(lcov: str, root: str) -> Vec<Hit> needs { std.sys.Fs } fails { CliError } {
     let text = read_text(lcov)?
-    try { parse_lcov(text, root)? } catch { LcovError { line } => fail CliError { message: "invalid LCOV in $lcov at line $line" } }
+    try { parse_lcov(text, root, path_rules(std.path.host_flavor()))? } catch { LcovError { line } => fail CliError { message: "invalid LCOV in $lcov at line $line" } }
 }
 
 priv fn run_map(project: str, dir: str) -> Result<std.sys.Output, std.sys.IoError> needs { std.sys.Process } {
@@ -123,8 +123,9 @@ priv fn nested_packages(project: str, defs: Vec<Def>) -> Vec<str> needs { std.sy
     [d.clone() for d in parent_dirs(defs) if path_exists("$project/$d/package.blood")?]
 }
 
-priv fn load_defs(project: str, dir: str, json: str) -> Vec<Def> needs { std.sys.Fs } fails { CliError } {
-    let all = try { parse_outline(json)? } catch { OutlineError { reason } => fail CliError { message: reason.clone() } }
+priv fn load_defs(project: str, dir: str, json: str, rules: PathRules) -> Vec<Def> needs { std.sys.Fs } fails { CliError } {
+    let parsed = try { parse_outline(json)? } catch { OutlineError { reason } => fail CliError { message: reason.clone() } }
+    let all = [Def { file: slash_file(d.file, rules), name: d.name.clone(), kind: d.kind.clone(), cc: d.cc } for d in parsed]
     select_functions(all, dir, nested_packages(project, all)?)
 }
 
@@ -141,17 +142,17 @@ pub struct Report {
     code: u8
 }
 
-pub fn build_report(defs: Vec<Def>, sources: Vec<Source>, hits: Vec<Hit>, threshold: f64, format: Format) -> Report fails { CliError } {
-    let rows = try { analyze(defs, sources, hits)? } catch { e => fail CliError { message: "$e" } }
+pub fn build_report(defs: Vec<Def>, sources: Vec<Source>, hits: Vec<Hit>, rules: PathRules, threshold: f64, format: Format) -> Report fails { CliError } {
+    let rows = try { analyze(defs, sources, align_hits(hits, distinct_files(defs), rules))? } catch { e => fail CliError { message: "$e" } }
     Report { text: render(rows, threshold, format), code: if count_failures(rows, threshold) > 0 { 1 } else { 0 } }
 }
 
-pub fn report(project: str, dir: str, outline: str, hits: Vec<Hit>, threshold: f64, format: Format) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
-    let defs = load_defs(project, dir, outline)?
+pub fn report(project: str, dir: str, outline: str, hits: Vec<Hit>, rules: PathRules, threshold: f64, format: Format) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    let defs = load_defs(project, dir, outline, rules)?
     if defs.is_empty() {
         fail CliError { message: "no functions found in $project" }
     }
-    let built = build_report(defs, load_sources(project, defs)?, hits, threshold, format)?
+    let built = build_report(defs, load_sources(project, defs)?, hits, rules, threshold, format)?
     emit(built.text)?
     built.code
 }
@@ -166,7 +167,7 @@ pub fn working_dir_text(r: Result<str, std.sys.IoError>) -> str fails { CliError
 // LCOV files can have absolute paths, so the project root must be absolute.
 priv fn absolute_root(project: str) -> str needs { std.sys.Fs } fails { CliError } {
     let cwd = working_dir_text(try std.sys.Fs.resolve("."))?
-    project_root(cwd, project, std.path.host_flavor() == std.path.PathFlavor.Windows)
+    project_root(cwd, project, path_rules(std.path.host_flavor()))
 }
 
 pub fn bloodwork_command(project: str, lcov: str, dir: str) -> std.sys.Command {
@@ -249,7 +250,7 @@ priv fn coverage_hits(lcov: Option<str>, project: str, dir: str) -> Vec<Hit> nee
 priv fn analyze_project(project: str, lcov: Option<str>, threshold: f64, format: Format) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
     let dir = source_dir(read_text("$project/package.blood")?)
     let hits = coverage_hits(lcov, project, dir)?
-    report(project, dir, map_text(run_map(project, dir))?, hits, threshold, format)?
+    report(project, dir, map_text(run_map(project, dir))?, hits, path_rules(std.path.host_flavor()), threshold, format)?
 }
 
 pub fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
