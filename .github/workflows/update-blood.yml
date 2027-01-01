@@ -1,0 +1,22 @@
+name: Update Blood
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+# actions: write starts CI on the new branch. A push or a pull request from GITHUB_TOKEN starts no workflow.
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Open a pull request for each new pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/update-blood.sh

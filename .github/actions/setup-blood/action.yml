@@ -1,0 +1,6 @@
+name: Set up Blood
+description: Install the pinned Blood toolchain. The update workflow changes this pin, because GITHUB_TOKEN cannot change a file in .github/workflows.
+runs:
+  using: composite
+  steps:
+    - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30

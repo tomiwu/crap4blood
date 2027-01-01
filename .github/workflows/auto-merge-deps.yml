@@ -1,0 +1,37 @@
+name: Auto-merge dependency updates
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Number or URL of the pull request
+        required: true
+
+# Branch protection stays on. The pull request merges only when every required check passes.
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-merge:
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || github.actor == 'dependabot[bot]'
+      || (startsWith(github.head_ref, 'deps/blood-') && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PULL_REQUEST: ${{ inputs.pull_request || github.event.pull_request.number }}
+    steps:
+      - name: Check the pull request
+        run: |
+          read -r head cross < <(gh pr view "$PULL_REQUEST" --json headRefName,isCrossRepository --jq '[.headRefName, .isCrossRepository] | @tsv')
+          case "$head" in
+            deps/blood-* | dependabot/*) ;;
+            *) echo "The branch $head is not a dependency update." >&2; exit 1 ;;
+          esac
+          [ "$cross" = false ] || { echo "The branch is in a fork." >&2; exit 1; }
+      - name: Enable squash auto-merge
+        run: gh pr merge "$PULL_REQUEST" --auto --squash
