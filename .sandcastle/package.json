@@ -8,7 +8,7 @@
     "test:loop": "tsx loop-policy-test.mts && tsx redact-test.mts"
   },
   "devDependencies": {
-    "@ai-hero/sandcastle": "0.12.0",
-    "tsx": "4.23.15"
+    "@ai-hero/sandcastle": "0.21.0",
+    "tsx": "4.23.17"
   }
 }
