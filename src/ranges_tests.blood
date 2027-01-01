@@ -217,6 +217,11 @@ test "a line comment on the last line has no newline" {
     assert ranges_of("fn f() {\n}\n// end") == [range("f", 1, 2)]
 }
 
+test "an unterminated block gives the line of its brace" {
+    let r = try { find_ranges(tokenize("fn a() {\n}\nimpl T\nfor S {\n    fn b() {\n    }\n")?)? }
+    assert r is .Err(e) && "$e" == "RangeError.Unterminated { line: 4 }"
+}
+
 test "an unterminated function is an error" {
     assert fails_to_scan("fn f() {\n    1\n")
 }
@@ -233,6 +238,12 @@ test "a missing range is an error" {
     let rs: Vec<FnRange> = [range("main", 1, 3)]
     let r = try find_range("pkg.other", rs)
     assert r is .Err(e) && "$e" == "RangeError.NotFound { name: pkg.other }"
+}
+
+test "equal short names do not hide one longer match" {
+    let rs: Vec<FnRange> = [range("area", 1, 3), range("Point.area", 5, 7), range("area", 9, 11)]
+    assert find_range("pkg.Point.area", rs)?.start == 5
+    assert (try find_range("pkg.area", rs)).is_err()
 }
 
 test "two equal declared names are ambiguous" {
