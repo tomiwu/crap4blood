@@ -6,17 +6,17 @@ pub struct CliError {
 }
 
 @derive(Eq, Show)
-pub enum Mode {
-    Report(View)
-    Compare(View, str)
-    WriteBaseline(str)
+pub enum ConfigSource {
+    Project
+    File(str)
+    Disabled
 }
 
 @derive(Eq, Show)
 pub enum Cli {
     Help
     Version
-    Run { project: str, lcov: Option<str>, threshold: f64, mode: Mode, exclusions: Exclusions }
+    Run { project: str, config: ConfigSource, settings: Settings, write_baseline: Option<str> }
 }
 
 pub fn version_text() -> str {
@@ -24,162 +24,109 @@ pub fn version_text() -> str {
 }
 
 pub fn usage_text() -> str {
-    "usage: crap4blood [PROJECT] [--lcov FILE] [--threshold N] [--format FORMAT] [--json] [--summary] [--top N] [--failed] [--sort KEY] [--exclude GLOB] [--exclude-fn PATTERN] [--baseline FILE] [--write-baseline FILE]\n       crap4blood --help\n       crap4blood --version\n"
+    "usage: crap4blood [PROJECT] [--lcov FILE] [--threshold N] [--format FORMAT] [--json] [--summary] [--top N] [--failed] [--sort KEY] [--exclude GLOB] [--exclude-fn PATTERN] [--baseline FILE] [--write-baseline FILE] [--config FILE] [--no-config]\n       crap4blood --help\n       crap4blood --version\n"
 }
 
-priv fn usage_error(message: str) -> CliError {
-    CliError { message: "$message\n${usage_text()}" }
+priv struct RunOptions {
+    project: Option<str> = .None
+    json: bool = false
+    config: ConfigSource = .Project
+    write_baseline: Option<str> = .None
+    settings: Settings = Settings {}
 }
 
-priv fn option_value(args: Vec<str>, i: u64, missing: str) -> str fails { CliError } {
-    args.get_cloned(i) ?? fail usage_error(missing)
-}
-
-priv fn threshold_value(text: str) -> f64 fails { CliError } {
-    parse_threshold(text) ?? fail usage_error("--threshold needs a positive finite number, not: $text")
-}
-
-priv fn top_value(text: str) -> u64 fails { CliError } {
-    let parsed: Option<u64> = try std.num.parse_u64(text)
-    match parsed {
-        .Some(n) if n > 0 && !text.starts_with("+") => n,
-        _ => fail usage_error("--top needs an integer from 1 to ${std.u64.MAX}, not: $text"),
-    }
-}
-
-priv fn format_value(text: str) -> Format fails { CliError } {
-    let formats: Vec<(str, Format)> = [("table", .Table), ("json", .Json), ("markdown", .Markdown), ("github", .Github), ("sarif", .Sarif)]
-    [f.1 for f in formats if f.0 == text].get_cloned(0) ?? fail usage_error("--format needs table, json, markdown, github or sarif, not: $text")
-}
-
-priv fn sort_value(text: str) -> SortKey fails { CliError } {
-    let keys: Vec<(str, SortKey)> = [("crap", .Crap), ("file", .File), ("coverage", .Coverage), ("cc", .Cc), ("name", .Name)]
-    [key.1 for key in keys if key.0 == text].get_cloned(0) ?? fail usage_error("--sort needs crap, file, coverage, cc or name, not: $text")
-}
-
-priv fn glob_value(text: str) -> str fails { CliError } {
-    path_glob(text, path_rules(std.path.host_flavor())) ?? fail usage_error("--exclude needs a relative file glob without .., not: $text")
-}
-
-priv fn pattern_value(text: str) -> str fails { CliError } {
-    if text.is_empty() { fail usage_error("--exclude-fn needs a pattern that is not empty") }
-    text.clone()
-}
-
-priv fn positional(project: Option<str>, arg: str) -> str fails { CliError } {
+priv fn positional(project: Option<str>, arg: str) -> str fails { SettingError } {
     if arg.starts_with("-") {
-        fail usage_error("unknown option: $arg")
+        fail SettingError { message: "unknown option: $arg" }
     }
     if project.is_some() {
-        fail usage_error("only one PROJECT is allowed")
+        fail SettingError { message: "only one PROJECT is allowed" }
     }
     arg.clone()
 }
 
-priv struct RunOptions {
-    project: Option<str>
-    lcov: Option<str>
-    threshold: f64
-    format: Option<Format>
-    json: bool
-    summary: bool
-    display: Option<Display>
-    exclusions: Exclusions
-    baseline: Option<str>
-    write_baseline: Option<str>
+priv fn config_source(current: ConfigSource, move next: ConfigSource) -> ConfigSource fails { SettingError } {
+    match (current, next) {
+        (.File(_), .Disabled) | (.Disabled, .File(_)) => fail SettingError { message: "--config cannot be used with --no-config" },
+        _ => next,
+    }
 }
 
-priv fn selected_format(json: bool, format: Option<Format>) -> Format fails { CliError } {
+priv fn selected_format(json: bool, format: Option<Format>) -> Option<Format> fails { SettingError } {
     match (json, format) {
-        (true, .Some(f)) if f != .Json => fail usage_error("--json cannot be used with a different --format"),
-        (true, _) => .Json,
-        (false, _) => format ?? .Table,
+        (true, .Some(f)) if f != .Json => fail SettingError { message: "--json cannot be used with a different --format" },
+        (true, _) => .Some(.Json),
+        (false, _) => format,
     }
 }
 
-priv fn summary_format(format: Format) -> SummaryFormat fails { CliError } {
-    match format {
-        .Table => .Table,
-        .Json => .Json,
-        .Markdown => .Markdown,
-        .Github | .Sarif => fail usage_error("--summary cannot be used with --format github or --format sarif"),
-    }
-}
-
-priv fn selected_view(summary: bool, display: Option<Display>, format: Format) -> View fails { CliError } {
-    match (summary, display) {
-        (true, .Some(_)) => fail usage_error("--summary cannot be used with --top, --failed or --sort"),
-        (true, .None) => .Summary(summary_format(format)?),
-        (false, _) => .Full(format, display ?? Display {}),
-    }
-}
-
-priv fn has_output_option(options: RunOptions) -> bool {
-    options.json || options.summary || options.format.is_some() || options.display.is_some() || options.baseline.is_some()
-}
-
-priv fn selected_mode(options: RunOptions) -> Mode fails { CliError } {
-    if options.write_baseline is .Some(file) {
-        if has_output_option(options) { fail usage_error("--write-baseline can be used only with PROJECT, --lcov, --threshold, --exclude and --exclude-fn") }
-        return .WriteBaseline(file.clone())
-    }
-    let view = selected_view(options.summary, options.display, selected_format(options.json, options.format)?)?
-    match options.baseline {
-        .Some(file) => .Compare(view, file.clone()),
-        .None => .Report(view),
-    }
-}
-
-priv fn with_argument(move options: RunOptions, arg: str) -> RunOptions fails { CliError } {
+priv fn with_argument(move options: RunOptions, arg: str) -> RunOptions fails { SettingError } {
     match arg {
         "--json" => RunOptions { json: true, ..options },
-        "--summary" => RunOptions { summary: true, ..options },
-        "--failed" => RunOptions { display: .Some(Display { filter: .Failed, ..options.display ?? Display {} }), ..options },
+        "--summary" => RunOptions { settings: Settings { summary: true, ..options.settings }, ..options },
+        "--failed" => RunOptions { settings: Settings { failed: true, ..options.settings }, ..options },
+        "--no-config" => RunOptions { config: config_source(options.config, .Disabled)?, ..options },
         _ => RunOptions { project: .Some(positional(options.project, arg)?), ..options },
     }
 }
 
-priv fn baseline_file(args: Vec<str>, i: u64) -> str fails { CliError } {
-    let file = option_value(args, i + 1, "${args[i]} needs a file")?
-    if file.is_empty() { fail usage_error("${args[i]} needs a file name that is not empty") }
-    file
-}
-
-priv fn with_exclusion(move options: RunOptions, args: Vec<str>, i: u64) -> (u64, RunOptions) fails { CliError } {
-    match args[i] {
-        "--exclude" => options.exclusions.globs.push(glob_value(option_value(args, i + 1, "--exclude needs a glob")?)?),
-        "--exclude-fn" => options.exclusions.names.push(pattern_value(option_value(args, i + 1, "--exclude-fn needs a pattern")?)?),
-        "--baseline" => return (i + 2, RunOptions { baseline: .Some(baseline_file(args, i)?), ..options }),
-        "--write-baseline" => return (i + 2, RunOptions { write_baseline: .Some(baseline_file(args, i)?), ..options }),
-        arg => return (i + 1, with_argument(move options, arg)?),
-    }
-    (i + 2, options)
-}
-
-priv fn with_display(move options: RunOptions, args: Vec<str>, i: u64) -> (u64, RunOptions) fails { CliError } {
-    let display = options.display ?? Display {}
-    match args[i] {
-        "--top" => (i + 2, RunOptions { display: .Some(Display { top: .Some(top_value(option_value(args, i + 1, "--top needs a number")?)?), ..display }), ..options }),
-        "--sort" => (i + 2, RunOptions { display: .Some(Display { sort: sort_value(option_value(args, i + 1, "--sort needs a key")?)?, ..display }), ..options }),
-        _ => with_exclusion(move options, args, i)?,
+priv fn with_selection(move s: Settings, option: str, value: str) -> Settings fails { SettingError } {
+    match option {
+        "--top" => Settings { top: .Some(top_value(option, value)?), ..s },
+        "--sort" => Settings { sort: .Some(sort_value(option, value)?), ..s },
+        "--exclude" => { s.exclusions.globs.push(glob_value(option, value)?); s },
+        _ => { s.exclusions.names.push(pattern_value(option, value)?); s },
     }
 }
 
-priv fn with_option(move options: RunOptions, args: Vec<str>, i: u64) -> (u64, RunOptions) fails { CliError } {
-    match args[i] {
-        "--lcov" => (i + 2, RunOptions { lcov: .Some(option_value(args, i + 1, "--lcov needs a file")?), ..options }),
-        "--threshold" => (i + 2, RunOptions { threshold: threshold_value(option_value(args, i + 1, "--threshold needs a number")?)?, ..options }),
-        "--format" => (i + 2, RunOptions { format: .Some(format_value(option_value(args, i + 1, "--format needs a format")?)?), ..options }),
-        _ => with_display(move options, args, i)?,
+priv fn with_setting(move s: Settings, option: str, value: str) -> Settings fails { SettingError } {
+    match option {
+        "--lcov" => Settings { lcov: .Some(value.clone()), ..s },
+        "--threshold" => Settings { threshold: .Some(threshold_value(option, value)?), ..s },
+        "--format" => Settings { format: .Some(format_value(option, value)?), ..s },
+        "--baseline" => Settings { baseline: .Some(file_value(option, value)?), ..s },
+        _ => with_selection(move s, option, value)?,
     }
 }
 
-priv fn parse_run(args: Vec<str>) -> Cli fails { CliError } {
-    loop (i: u64 = 0, options = RunOptions { project: .None, lcov: .None, threshold: default_threshold(), format: .None, json: false, summary: false, display: .None, exclusions: Exclusions {}, baseline: .None, write_baseline: .None }) {
+priv fn with_value(move options: RunOptions, option: str, value: str) -> RunOptions fails { SettingError } {
+    match option {
+        "--config" => RunOptions { config: config_source(options.config, .File(file_value(option, value)?))?, ..options },
+        "--write-baseline" => RunOptions { write_baseline: .Some(file_value(option, value)?), ..options },
+        _ => RunOptions { settings: with_setting(options.settings.clone(), option, value)?, ..options },
+    }
+}
+
+priv fn value_kind(option: str) -> Option<str> {
+    let kinds: Vec<(str, str)> = [
+        ("--lcov", "a file"),
+        ("--threshold", "a number"),
+        ("--format", "a format"),
+        ("--top", "a number"),
+        ("--sort", "a key"),
+        ("--exclude", "a glob"),
+        ("--exclude-fn", "a pattern"),
+        ("--baseline", "a file"),
+        ("--write-baseline", "a file"),
+        ("--config", "a file"),
+    ]
+    [k.1.clone() for k in kinds if k.0 == option].get_cloned(0)
+}
+
+priv fn with_option(move options: RunOptions, args: Vec<str>, i: u64) -> (u64, RunOptions) fails { SettingError } {
+    match value_kind(args[i]) {
+        .Some(kind) => (i + 2, with_value(move options, args[i], args.get_cloned(i + 1) ?? fail SettingError { message: "${args[i]} needs $kind" })?),
+        .None => (i + 1, with_argument(move options, args[i])?),
+    }
+}
+
+priv fn parse_run(args: Vec<str>) -> Cli fails { SettingError } {
+    loop (i: u64 = 0, options = RunOptions {}) {
         if i >= args.len() {
-            let mode = selected_mode(options)?
-            let RunOptions { project, lcov, threshold, exclusions, .. } = options
-            return .Run { project: project ?? ".", lcov, threshold, mode, exclusions }
+            let RunOptions { project, json, config, write_baseline, settings } = options
+            let given = Settings { format: selected_format(json, settings.format)?, ..settings }
+            let _ = plan(given, write_baseline, Settings {})?
+            return .Run { project: project ?? ".", config, settings: given, write_baseline }
         }
         let (next, updated) = with_option(move options, args, i)?
         continue(next, updated)
@@ -192,6 +139,6 @@ pub fn parse_args(args: Vec<str>) -> Cli fails { CliError } {
     } else if args.contains("--version") {
         .Version
     } else {
-        parse_run(args)?
+        try { parse_run(args)? } catch { SettingError { message } => fail CliError { message: "$message\n${usage_text()}" } }
     }
 }

@@ -8,9 +8,11 @@ fixtures=tests/fixtures
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-# --write-baseline and --baseline. This script uses its own directories, so it runs at the same time as the other cases.
+# These scripts use their own directories, so they run at the same time as the other cases.
 python3 -I scripts/e2e_baseline.py "$bin" >"$tmp/baseline.log" 2>&1 &
 baseline=$!
+python3 -I scripts/e2e_config.py "$bin" >"$tmp/config.log" 2>&1 &
+config=$!
 
 # expect_exit CODE NAME COMMAND...: run the command, compare the exit code.
 expect_exit() {
@@ -250,6 +252,14 @@ expect_exit 2 "extra argument" "$bin" tests/sample extra --lcov "$fixtures/sampl
 expect_exit 2 "malformed LCOV" "$bin" tests/sample --lcov "$fixtures/sample-malformed.lcov"
 expect_exit 2 "missing LCOV file" "$bin" tests/sample --lcov "$fixtures/none.lcov"
 expect_exit 2 "missing project" "$bin" tests/none --lcov "$fixtures/sample.lcov"
+# An invalid config is an error before bloodwork starts. This PATH contains no bloodwork.
+configured="$tmp/configured"
+cp -r tests/sample "$configured"
+expect_exit 2 "no bloodwork" env PATH="$tmp/none" "$bin" "$configured"
+grep -q '^crap4blood: bloodwork is not installed' "$tmp/err" || { echo "e2e FAIL: the PATH contains bloodwork" >&2; exit 1; }
+cp "$fixtures/config/bad-value.json" "$configured/crap4blood.json"
+expect_exit 2 "invalid config, no bloodwork" env PATH="$tmp/none" "$bin" "$configured"
+grep -q '^crap4blood: invalid config .*crap4blood.json: threshold needs' "$tmp/err" || { echo "e2e FAIL: no config error" >&2; exit 1; }
 expect_exit 0 "--version" "$bin" --version
 expect_exit 0 "--help" "$bin" --help
 # The tool gets the working directory from the operating system and does not need PWD.
@@ -258,4 +268,6 @@ python3 -I scripts/e2e_pwd.py "$bin"
 python3 -I scripts/e2e_symlink.py "$bin"
 wait "$baseline" || { cat "$tmp/baseline.log" >&2; exit 1; }
 cat "$tmp/baseline.log"
+wait "$config" || { cat "$tmp/config.log" >&2; exit 1; }
+cat "$tmp/config.log"
 echo "e2e: all checks passed"

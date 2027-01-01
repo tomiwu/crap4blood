@@ -93,6 +93,8 @@ class CheckRepoTest(unittest.TestCase):
                 "src/sarif.blood": 1,
                 "src/baseline.blood": 0,
                 "src/comparison.blood": 0,
+                "src/settings.blood": 0,
+                "src/config.blood": 0,
             },
         )
         text = "// a\nlet x = 1 // b\n// c\n"
@@ -233,6 +235,9 @@ class CheckRepoTest(unittest.TestCase):
         e2e = 'run "$fixtures/a.lcov" "$fixtures/none.lcov"'
         self.assertTrue(check_fixtures(e2e, set()))
         self.assertEqual(check_fixtures(e2e, {"tests/fixtures/a.lcov"}), [])
+        nested = 'cp "$fixtures/config/a.json" x'
+        self.assertEqual(check_fixtures(nested, {"tests/fixtures/config/a.json"}), [])
+        self.assertTrue(check_fixtures(nested, {"tests/fixtures/config"}))
 
     def test_self_crap_runs_the_crap4blood_binary(self):
         script = (ROOT / "scripts/self-crap.sh").read_text(encoding="utf-8")
@@ -240,6 +245,11 @@ class CheckRepoTest(unittest.TestCase):
         self.assertTrue(check_self_crap('exec python3 scripts/other.py\n', set()))
         self.assertTrue(check_self_crap(script + "python3 x\n", set()))
         self.assertTrue(check_self_crap(script, {"scripts/bootstrap_crap.py"}))
+
+    def test_a_config_cannot_weaken_self_crap(self):
+        script = (ROOT / "scripts/self-crap.sh").read_text(encoding="utf-8")
+        self.assertTrue(check_self_crap(script.replace("--no-config ", ""), set()))
+        self.assertTrue(check_self_crap(script, {"crap4blood.json"}))
 
     def test_e2e_scripts_must_run_in_precommit_and_ci(self):
         pre = "bash scripts/e2e.sh x\nbash scripts/e2e-bloodwork.sh x\n"

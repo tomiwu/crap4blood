@@ -1,0 +1,47 @@
+namespace crap4blood
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct ConfigFile {
+    threshold: Option<std.json.Number> = .None
+    format: Option<str> = .None
+    summary: Option<bool> = .None
+    top: Option<std.json.Number> = .None
+    failed: Option<bool> = .None
+    sort: Option<str> = .None
+    exclude: Option<Vec<str>> = .None
+    exclude_fn: Option<Vec<str>> = .None
+    lcov: Option<str> = .None
+    baseline: Option<str> = .None
+}
+
+priv fn null_key(root: std.json.Value) -> Option<str> {
+    match root {
+        .Object { keys, values } => [keys[i].clone() for i in 0..keys.len() if values[i].is_null()].get_cloned(0),
+        _ => .None,
+    }
+}
+
+priv fn config_path(name: str, text: str, file: str, flavor: std.path.PathFlavor) -> str fails { SettingError } {
+    std.path.join_in(flavor, std.path.parent_in(flavor, file) ?? ".", file_value(name, text)?)
+}
+
+pub fn parse_config(text: str, file: str, flavor: std.path.PathFlavor) -> Settings fails { SettingError, std.json.Bad } {
+    let body = without_bom(text)
+    let c = std.json.decode<ConfigFile>(body)?
+    if null_key(std.json.decode<std.json.Value>(body)?) is .Some(key) { fail SettingError { message: "$key must not be null" } }
+    Settings {
+        lcov: c.lcov.map({ move path => config_path("lcov", path, file, flavor)? }),
+        threshold: c.threshold.map({ move n => threshold_value("threshold", n.text)? }),
+        format: c.format.map({ move f => format_value("format", f)? }),
+        summary: c.summary ?? false,
+        top: c.top.map({ move n => top_value("top", n.text)? }),
+        failed: c.failed ?? false,
+        sort: c.sort.map({ move key => sort_value("sort", key)? }),
+        exclusions: Exclusions {
+            globs: [glob_value("exclude", g)? for g in c.exclude ?? []],
+            names: [pattern_value("exclude_fn", p)? for p in c.exclude_fn ?? []],
+        },
+        baseline: c.baseline.map({ move path => config_path("baseline", path, file, flavor)? }),
+    }
+}

@@ -67,7 +67,7 @@ def scan_blood(text):
 MAX_COMMENT_LINES = {
     "src/ranges.blood": 8, "src/score.blood": 2, "src/report.blood": 1, "src/lcov.blood": 4, "src/outline.blood": 2,
     "src/cli.blood": 0, "src/io.blood": 3, "src/main.blood": 0, "src/exclude.blood": 1, "src/markdown.blood": 0, "src/github.blood": 0,
-    "src/sarif.blood": 1, "src/baseline.blood": 0, "src/comparison.blood": 0,
+    "src/sarif.blood": 1, "src/baseline.blood": 0, "src/comparison.blood": 0, "src/settings.blood": 0, "src/config.blood": 0,
 }
 MAX_PRODUCTION_COMMENT_LINES = 20
 REAL_HANDLER = re.compile(r"\bstd\.sys\.(?:Host|SystemFs)\b")
@@ -247,6 +247,10 @@ def check_self_crap(script_text, files):
         errors.append("scripts/self-crap.sh: must build and run the crap4blood binary")
     if re.search(r"python|\.py\b", script_text):
         errors.append("scripts/self-crap.sh: must not run another CRAP implementation")
+    if "--no-config" not in script_text:
+        errors.append("scripts/self-crap.sh: must pass --no-config, a config file must not weaken the gate")
+    if "crap4blood.json" in files:
+        errors.append("crap4blood.json: this repository has no default config file")
     for name in sorted(f for f in files if re.fullmatch(r"scripts/bootstrap[\w.]*", f)):
         errors.append(f"{name}: the bootstrap gate is deleted")
     return errors
@@ -358,7 +362,7 @@ MISSING_ON_PURPOSE = {"none.lcov"}
 def check_fixtures(e2e_text, files):
     """Each fixture that e2e.sh names must be a tracked or not-ignored file."""
     errors = []
-    for name in sorted(set(re.findall(r'\$fixtures/([\w.-]+)', e2e_text)) - MISSING_ON_PURPOSE):
+    for name in sorted(set(re.findall(r'\$fixtures/([\w./-]+)', e2e_text)) - MISSING_ON_PURPOSE):
         if f"tests/fixtures/{name}" not in files:
             errors.append(f"scripts/e2e.sh: fixture tests/fixtures/{name} is missing or ignored by git")
     return errors

@@ -5,6 +5,17 @@ fn usage_fails(items: Vec<str>) -> bool {
     r.is_err()
 }
 
+fn planned_with(items: Vec<str>, move config: Settings) -> (str, Plan) fails { CliError, SettingError } {
+    match parse_args(items)? {
+        .Run { project, settings, write_baseline, .. } => (project, plan(settings, write_baseline, move config)?),
+        _ => fail CliError { message: "not a run" },
+    }
+}
+
+fn planned(items: Vec<str>) -> (str, Plan) fails { CliError, SettingError } {
+    planned_with(items, Settings {})?
+}
+
 test "reports the version" {
     assert version_text() == "crap4blood 0.1.0\n"
 }
@@ -16,32 +27,32 @@ test "parses help and version before other arguments" {
 }
 
 test "parses a project and an LCOV file" {
-    assert parse_args(["--lcov", "c.info"])? == .Run { project: ".", lcov: .Some("c.info"), threshold: 6.0, mode: .Report(.Full(.Table, Display {})), exclusions: Exclusions {} }
-    assert parse_args(["p", "--lcov", "c.info"])? == .Run { project: "p", lcov: .Some("c.info"), threshold: 6.0, mode: .Report(.Full(.Table, Display {})), exclusions: Exclusions {} }
-    assert parse_args(["--lcov", "c.info", "p"])? == .Run { project: "p", lcov: .Some("c.info"), threshold: 6.0, mode: .Report(.Full(.Table, Display {})), exclusions: Exclusions {} }
+    assert planned(["--lcov", "c.info"])? == (".", Plan { lcov: .Some("c.info"), threshold: 6.0, mode: .Report(.Full(.Table, Display {})), exclusions: Exclusions {} })
+    assert planned(["p", "--lcov", "c.info"])? == ("p", Plan { lcov: .Some("c.info"), threshold: 6.0, mode: .Report(.Full(.Table, Display {})), exclusions: Exclusions {} })
+    assert planned(["--lcov", "c.info", "p"])? == ("p", Plan { lcov: .Some("c.info"), threshold: 6.0, mode: .Report(.Full(.Table, Display {})), exclusions: Exclusions {} })
 }
 
 test "without --lcov the command measures the coverage itself" {
-    assert parse_args([])? == .Run { project: ".", lcov: .None, threshold: 6.0, mode: .Report(.Full(.Table, Display {})), exclusions: Exclusions {} }
-    assert parse_args(["p"])? == .Run { project: "p", lcov: .None, threshold: 6.0, mode: .Report(.Full(.Table, Display {})), exclusions: Exclusions {} }
-    assert parse_args(["--json", "p", "--threshold", "3"])? == .Run { project: "p", lcov: .None, threshold: 3.0, mode: .Report(.Full(.Json, Display {})), exclusions: Exclusions {} }
+    assert planned([])? == (".", Plan { lcov: .None, threshold: 6.0, mode: .Report(.Full(.Table, Display {})), exclusions: Exclusions {} })
+    assert planned(["p"])? == ("p", Plan { lcov: .None, threshold: 6.0, mode: .Report(.Full(.Table, Display {})), exclusions: Exclusions {} })
+    assert planned(["--json", "p", "--threshold", "3"])? == ("p", Plan { lcov: .None, threshold: 3.0, mode: .Report(.Full(.Json, Display {})), exclusions: Exclusions {} })
 }
 
 test "parses the threshold and the JSON flag" {
-    assert parse_args(["--lcov", "c", "--json"])? == .Run { project: ".", lcov: .Some("c"), threshold: 6.0, mode: .Report(.Full(.Json, Display {})), exclusions: Exclusions {} }
-    assert parse_args(["--threshold", "2.5", "--lcov", "c"])? == .Run { project: ".", lcov: .Some("c"), threshold: 2.5, mode: .Report(.Full(.Table, Display {})), exclusions: Exclusions {} }
-    assert parse_args(["p", "--json", "--lcov", "c", "--threshold", "10"])? == .Run { project: "p", lcov: .Some("c"), threshold: 10.0, mode: .Report(.Full(.Json, Display {})), exclusions: Exclusions {} }
+    assert planned(["--lcov", "c", "--json"])? == (".", Plan { lcov: .Some("c"), threshold: 6.0, mode: .Report(.Full(.Json, Display {})), exclusions: Exclusions {} })
+    assert planned(["--threshold", "2.5", "--lcov", "c"])? == (".", Plan { lcov: .Some("c"), threshold: 2.5, mode: .Report(.Full(.Table, Display {})), exclusions: Exclusions {} })
+    assert planned(["p", "--json", "--lcov", "c", "--threshold", "10"])? == ("p", Plan { lcov: .Some("c"), threshold: 10.0, mode: .Report(.Full(.Json, Display {})), exclusions: Exclusions {} })
 }
 
 test "parses the summary flag with each format" {
-    assert parse_args(["--summary"])? == .Run { project: ".", lcov: .None, threshold: 6.0, mode: .Report(.Summary(.Table)), exclusions: Exclusions {} }
-    assert parse_args(["--summary", "p", "--json"])? == .Run { project: "p", lcov: .None, threshold: 6.0, mode: .Report(.Summary(.Json)), exclusions: Exclusions {} }
+    assert planned(["--summary"])? == (".", Plan { lcov: .None, threshold: 6.0, mode: .Report(.Summary(.Table)), exclusions: Exclusions {} })
+    assert planned(["--summary", "p", "--json"])? == ("p", Plan { lcov: .None, threshold: 6.0, mode: .Report(.Summary(.Json)), exclusions: Exclusions {} })
     assert usage_fails(["--summary=1"])
 }
 
-fn parsed_format(items: Vec<str>) -> Format fails { CliError } {
-    match parse_args(items)? {
-        .Run { mode: .Report(.Full(format, _)), .. } => format,
+fn parsed_format(items: Vec<str>) -> Format fails { CliError, SettingError } {
+    match parsed_mode(items)? {
+        .Report(.Full(format, _)) => format,
         _ => fail CliError { message: "not a full report" },
     }
 }
@@ -71,18 +82,18 @@ test "rejects an unknown or missing format" {
 }
 
 test "the summary has a table, JSON and Markdown format only" {
-    assert parse_args(["--summary", "--format", "table"])? == parse_args(["--summary"])?
-    assert parse_args(["--format", "json", "--summary"])? == parse_args(["--summary", "--json"])?
-    assert parse_args(["--summary", "--format", "markdown"])? == .Run { project: ".", lcov: .None, threshold: 6.0, mode: .Report(.Summary(.Markdown)), exclusions: Exclusions {} }
+    assert planned(["--summary", "--format", "table"])? == planned(["--summary"])?
+    assert planned(["--format", "json", "--summary"])? == planned(["--summary", "--json"])?
+    assert planned(["--summary", "--format", "markdown"])? == (".", Plan { lcov: .None, threshold: 6.0, mode: .Report(.Summary(.Markdown)), exclusions: Exclusions {} })
     for bad in ["github", "sarif"] {
         assert usage_message(["--summary", "--format", bad.clone()]) == "--summary cannot be used with --format github or --format sarif"
         assert usage_message(["--format", bad.clone(), "--summary"]) == "--summary cannot be used with --format github or --format sarif"
     }
 }
 
-fn parsed_display(items: Vec<str>) -> Display fails { CliError } {
-    match parse_args(items)? {
-        .Run { mode: .Report(.Full(_, display)), .. } => display,
+fn parsed_display(items: Vec<str>) -> Display fails { CliError, SettingError } {
+    match parsed_mode(items)? {
+        .Report(.Full(_, display)) => display,
         _ => fail CliError { message: "not a full report" },
     }
 }
@@ -150,19 +161,16 @@ test "reports the first wrong argument from left to right" {
 }
 
 test "an option takes the next argument as its value and the last value wins" {
-    assert parse_args(["--lcov", "--json"])? == .Run { project: ".", lcov: .Some("--json"), threshold: 6.0, mode: .Report(.Full(.Table, Display {})), exclusions: Exclusions {} }
-    assert parse_args(["--lcov", "a", "--lcov", "b", "--threshold", "2", "--threshold", "3"])? == .Run { project: ".", lcov: .Some("b"), threshold: 3.0, mode: .Report(.Full(.Table, Display {})), exclusions: Exclusions {} }
+    assert planned(["--lcov", "--json"])? == (".", Plan { lcov: .Some("--json"), threshold: 6.0, mode: .Report(.Full(.Table, Display {})), exclusions: Exclusions {} })
+    assert planned(["--lcov", "a", "--lcov", "b", "--threshold", "2", "--threshold", "3"])? == (".", Plan { lcov: .Some("b"), threshold: 3.0, mode: .Report(.Full(.Table, Display {})), exclusions: Exclusions {} })
 }
 
 test "the usage text names the new options" {
-    assert usage_text().contains("[--format FORMAT] [--json] [--summary] [--top N] [--failed] [--sort KEY] [--exclude GLOB] [--exclude-fn PATTERN] [--baseline FILE] [--write-baseline FILE]\n")
+    assert usage_text().contains("[--format FORMAT] [--json] [--summary] [--top N] [--failed] [--sort KEY] [--exclude GLOB] [--exclude-fn PATTERN] [--baseline FILE] [--write-baseline FILE] [--config FILE] [--no-config]\n")
 }
 
-fn parsed_exclusions(items: Vec<str>) -> Exclusions fails { CliError } {
-    match parse_args(items)? {
-        .Run { exclusions, .. } => exclusions,
-        _ => fail CliError { message: "not a report" },
-    }
+fn parsed_exclusions(items: Vec<str>) -> Exclusions fails { CliError, SettingError } {
+    planned(items)?.1.exclusions
 }
 
 test "collects the exclude options in order" {
@@ -188,11 +196,8 @@ test "rejects wrong arguments" {
     assert usage_fails(["--bogus", "--lcov", "c"])
 }
 
-fn parsed_mode(items: Vec<str>) -> Mode fails { CliError } {
-    match parse_args(items)? {
-        .Run { mode, .. } => mode,
-        _ => fail CliError { message: "not a run" },
-    }
+fn parsed_mode(items: Vec<str>) -> Mode fails { CliError, SettingError } {
+    planned(items)?.1.mode
 }
 
 test "parses the baseline options and the last value wins" {
@@ -200,7 +205,7 @@ test "parses the baseline options and the last value wins" {
     assert parsed_mode(["--summary", "--baseline", "a", "--json", "--baseline", "b"])? == .Compare(.Summary(.Json), "b")
     assert parsed_mode(["--baseline", "b", "--failed", "--format", "sarif"])? == .Compare(.Full(.Sarif, Display { filter: .Failed }), "b")
     assert parsed_mode(["--write-baseline", "a", "--write-baseline", "b"])? == .WriteBaseline("b")
-    assert parse_args(["p", "--lcov", "c", "--threshold", "3", "--exclude-fn", "p.f", "--write-baseline", "b"])? == .Run { project: "p", lcov: .Some("c"), threshold: 3.0, mode: .WriteBaseline("b"), exclusions: Exclusions { names: ["p.f"] } }
+    assert planned(["p", "--lcov", "c", "--threshold", "3", "--exclude-fn", "p.f", "--write-baseline", "b"])? == ("p", Plan { lcov: .Some("c"), threshold: 3.0, mode: .WriteBaseline("b"), exclusions: Exclusions { names: ["p.f"] } })
 }
 
 test "rejects a missing or empty baseline file" {
@@ -218,10 +223,35 @@ fn joined(a: Vec<str>, b: Vec<str>) -> Vec<str> {
 }
 
 test "--write-baseline rejects each output option in each order" {
-    let conflict = "--write-baseline can be used only with PROJECT, --lcov, --threshold, --exclude and --exclude-fn"
+    let conflict = "--write-baseline can be used only with PROJECT, --lcov, --threshold, --exclude, --exclude-fn, --config and --no-config"
     let others: Vec<Vec<str>> = [["--json"], ["--summary"], ["--format", "table"], ["--top", "1"], ["--sort", "crap"], ["--failed"], ["--baseline", "a"]]
     for other in others {
         assert usage_message(joined(["--write-baseline", "b"], other)) == conflict
         assert usage_message(joined(other, ["--write-baseline", "b"])) == conflict
     }
+}
+
+fn parsed_config(items: Vec<str>) -> ConfigSource fails { CliError } {
+    match parse_args(items)? {
+        .Run { config, .. } => config,
+        _ => fail CliError { message: "not a run" },
+    }
+}
+
+test "selects the config file, also with --write-baseline" {
+    assert parsed_config(["p"])? == .Project
+    assert parsed_config(["--config", "a", "p", "--config", "b"])? == .File("b")
+    assert parsed_config(["--no-config", "--no-config"])? == .Disabled
+    assert parsed_config(["--config", "a", "--write-baseline", "b"])? == .File("a")
+    assert parsed_config(["--write-baseline", "b", "--no-config"])? == .Disabled
+}
+
+test "rejects bad config options" {
+    let conflict = "--config cannot be used with --no-config"
+    assert usage_message(["--config", "a", "--no-config"]) == conflict
+    assert usage_message(["--no-config", "p", "--config", "a"]) == conflict
+    assert usage_message(["--config"]) == "--config needs a file"
+    assert usage_message(["--config", ""]) == "--config needs a file name that is not empty"
+    assert usage_fails(["--config=a"])
+    assert usage_fails(["--no-config=1"])
 }

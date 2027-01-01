@@ -1,0 +1,90 @@
+namespace crap4blood
+
+fn plan_from(items: Vec<str>, config: str) -> Plan fails { CliError, SettingError, std.json.Bad } {
+    planned_with(items, config_of(config)?)?.1
+}
+
+fn conflict_of(items: Vec<str>, config: str) -> str fails { CliError, std.json.Bad } {
+    try { let _ = plan_from(items, config)?; "" } catch { SettingError { message } => message.clone(), _ => ? }
+}
+
+test "each config key gives the same plan as its option" {
+    let pairs: Vec<(str, Vec<str>)> = [
+        ("\"threshold\":7.5", ["--threshold", "7.5"]),
+        ("\"format\":\"sarif\"", ["--format", "sarif"]),
+        ("\"summary\":true", ["--summary"]),
+        ("\"top\":2", ["--top", "2"]),
+        ("\"failed\":true", ["--failed"]),
+        ("\"sort\":\"cc\"", ["--sort", "cc"]),
+        ("\"exclude\":[\"a\",\"b\"]", ["--exclude", "a", "--exclude", "b"]),
+        ("\"exclude_fn\":[\"p.f\"]", ["--exclude-fn", "p.f"]),
+        ("\"lcov\":\"/l\"", ["--lcov", "/l"]),
+        ("\"baseline\":\"/b\"", ["--baseline", "/b"]),
+    ]
+    for (config, options) in pairs {
+        assert plan_from([], "{$config}")? == planned(options)?.1
+        assert plan_from([], "{$config}")? != planned([])?.1
+    }
+}
+
+test "each option wins over its config key" {
+    let pairs: Vec<(str, Vec<str>)> = [
+        ("\"threshold\":7.5", ["--threshold", "3"]),
+        ("\"format\":\"sarif\"", ["--format", "markdown"]),
+        ("\"format\":\"sarif\"", ["--json"]),
+        ("\"top\":2", ["--top", "3"]),
+        ("\"sort\":\"cc\"", ["--sort", "crap"]),
+        ("\"exclude\":[\"a\",\"b\"]", ["--exclude", "c"]),
+        ("\"exclude_fn\":[\"p.f\"]", ["--exclude-fn", "p.g"]),
+        ("\"lcov\":\"/l\"", ["--lcov", "m"]),
+        ("\"baseline\":\"/b\"", ["--baseline", "c"]),
+        ("\"summary\":false,\"failed\":false", ["--summary"]),
+        ("\"summary\":false,\"failed\":false", ["--failed"]),
+    ]
+    for (config, options) in pairs {
+        assert plan_from(options, "{$config}")? == planned(options)?.1
+    }
+}
+
+test "options and config keys combine" {
+    assert plan_from(["--top", "3"], "{\"sort\":\"name\",\"failed\":true,\"format\":\"github\",\"exclude\":[\"a\"]}")? == planned(["--top", "3", "--sort", "name", "--failed", "--format", "github", "--exclude", "a"])?.1
+    assert plan_from(["--exclude", "b"], "{\"exclude\":[\"a\"],\"exclude_fn\":[\"p.f\"]}")?.exclusions == Exclusions { globs: ["b"], names: ["p.f"] }
+}
+
+test "--summary ignores the display keys and an annotation format of the config" {
+    let display = "\"top\":2,\"failed\":true,\"sort\":\"cc\""
+    assert plan_from(["--summary"], "{$display,\"format\":\"json\",\"threshold\":3}")? == planned(["--summary", "--json", "--threshold", "3"])?.1
+    for format in ["github", "sarif"] {
+        assert plan_from(["--summary"], "{$display,\"format\":\"$format\"}")? == planned(["--summary"])?.1
+        assert plan_from(["--summary", "--format", "markdown"], "{\"format\":\"$format\"}")? == planned(["--summary", "--format", "markdown"])?.1
+    }
+}
+
+test "a display option or an annotation format ignores the summary of the config" {
+    let options: Vec<Vec<str>> = [["--top", "1"], ["--failed"], ["--sort", "crap"], ["--format", "github"], ["--format", "sarif"]]
+    for o in options {
+        assert plan_from(o, "{\"summary\":true}")? == planned(o)?.1
+        assert plan_from(o, "{\"summary\":true,\"top\":9,\"lcov\":\"/l\"}")? == plan_from(o, "{\"top\":9,\"lcov\":\"/l\"}")?
+    }
+    assert plan_from(["--json"], "{\"summary\":true}")? == planned(["--summary", "--json"])?.1
+}
+
+test "--write-baseline uses only the analysis keys of the config" {
+    let config = every_key().replace("\"json\"", "\"github\"")
+    let analysis: Vec<str> = ["--lcov", "/c/c.info", "--threshold", "7.5", "--exclude", "src/gen/**", "--exclude", "a.blood", "--exclude-fn", "p.S.*", "--write-baseline", "w"]
+    assert plan_from(["--write-baseline", "w"], config)? == planned(analysis)?.1
+    assert plan_from(joined(analysis, ["--threshold", "2", "--lcov", "x"]), config)? == planned(joined(analysis, ["--threshold", "2", "--lcov", "x"]))?.1
+}
+
+test "two config keys in conflict are an error" {
+    let display = "--summary cannot be used with --top, --failed or --sort"
+    for key in ["\"top\":1", "\"failed\":true", "\"sort\":\"crap\""] {
+        assert conflict_of([], "{\"summary\":true,$key}")? == display
+        assert conflict_of(["--json", "--baseline", "b"], "{\"summary\":true,$key}")? == display
+    }
+    for format in ["github", "sarif"] {
+        let config = "{\"summary\":true,\"format\":\"$format\"}"
+        assert conflict_of(["--threshold", "3"], config)? == "--summary cannot be used with --format github or --format sarif"
+        assert conflict_of(["--json"], config)? == ""
+    }
+}

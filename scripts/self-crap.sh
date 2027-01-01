@@ -11,7 +11,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 blood build crap4blood.main --release -o "$tmp/crap4blood"
 # With pipefail, the script stops with the exit code of crap4blood: 1 for a failed function, 2 for a tool error.
-"$tmp/crap4blood" . --threshold "$threshold" | tee "$tmp/report"
+"$tmp/crap4blood" . --no-config --threshold "$threshold" | tee "$tmp/report"
 
 # A report without functions is not a pass. The last line is "PASS N functions".
 count="$(sed -n 's/^PASS \([0-9][0-9]*\) functions$/\1/p' "$tmp/report")"
