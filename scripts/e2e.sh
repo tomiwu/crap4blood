@@ -48,13 +48,14 @@ expect_table "manifest with comments" "$copy"
 # endings, checksums and other record types. Each spelling must give the same table as sample.expected.
 spelled="$tmp/spelled.lcov"
 root="$(pwd)/tests/sample"
+cr="$(printf '\r')" # BSD sed does not read \r in a replacement
 for spelling in "$root/src/main.blood" "./src/main.blood" "../sample/src/main.blood" 'src\main.blood' \
   "$root/src/../src/main.blood"; do
   {
     printf 'TN:\nVER:1\nSF:%s\nFN:3,sample.identity\nFNDA:1,sample.identity\nBRDA:8,0,0,1\n' "$spelling"
     sed -e '1,2d' -e '$d' "$fixtures/sample.lcov" | sed -e 's/^DA:\([0-9]*\),\([0-9]*\)$/DA:\1,\2,abc=/'
     printf 'LF:10\nLH:6\nend_of_record\n'
-  } | sed -e 's/$/\r/' >"$spelled"
+  } | sed -e "s/\$/$cr/" >"$spelled"
   expect_exit 1 "LCOV path $spelling" "$bin" tests/sample --lcov "$spelled"
   diff -u "$fixtures/sample.expected" "$tmp/out" || { echo "e2e FAIL: $spelling: table differs" >&2; exit 1; }
 done

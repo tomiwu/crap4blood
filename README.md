@@ -14,6 +14,14 @@ Status: in development. The command measures coverage with bloodwork, or reads a
 - Clang 16 or later
 - [bloodwork](https://github.com/gothammm/bloodwork) 0.2.1 (MIT), unless you give an LCOV file
 
+## Platforms
+
+- Linux x86-64 and macOS 15 or later on Apple Silicon: supported and tested in CI.
+- Linux arm64: Blood publishes a toolchain, and `install.sh` installs it. CI does not test this platform because `setup-blood` does not support it.
+- Windows x86-64 with WSL2: use the Linux build of Blood and bloodwork inside WSL2.
+- Native Windows 10/11 x86-64: Blood is experimental. CI does not test it because `setup-blood` does not support it. bloodwork does not run on native Windows, so use `--lcov FILE` with a UTF-8 LCOV file. Build with `blood build crap4blood.main --release -o crap4blood.exe`.
+- macOS on Intel (x86-64): Blood does not publish a toolchain for this host.
+
 ## Build
 
 ```sh

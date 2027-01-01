@@ -31,9 +31,11 @@ expect_exit() {
   echo "e2e-bloodwork ok: $name (exit $got)"
 }
 
-# snapshot DIRECTORY: every path and every file checksum.
+# snapshot DIRECTORY: every path and every file checksum. sha256sum is a GNU command, so Python computes the checksums.
+checksum="$tmp/checksum.py"
+printf 'import hashlib, sys\nfor p in sys.argv[1:]:\n    print(hashlib.sha256(open(p, "rb").read()).hexdigest(), p)\n' >"$checksum"
 snapshot() {
-  (cd "$1" && find . | LC_ALL=C sort && find . -type f -exec sha256sum {} + | LC_ALL=C sort)
+  (cd "$1" && find . | LC_ALL=C sort && find . -type f -exec python3 -I "$checksum" {} + | LC_ALL=C sort)
 }
 
 # no_leftovers: crap4blood must remove its temporary directory. Blood can keep its own files in TMPDIR.
