@@ -251,12 +251,16 @@ test "dispatch needs a manifest" {
     }
 }
 
-test "resolved_text returns the physical path or an error" {
-    let ok: Result<str, std.sys.IoError> = .Ok("/work")
-    assert resolved_text(ok, "p")? == "/work"
-    let bad: Result<str, std.sys.IoError> = .Err(std.sys.io(.NotFound, "."))
-    let e = try resolved_text(bad, "p")
-    assert e is .Err(m) && m.message == "cannot resolve the project path p"
+test "absolute_root returns the physical path or an error" {
+    provide { std.sys.MemFs } {
+        setup_project()?
+        std.sys.Fs.symlink("/p", "/link")?
+        assert absolute_root("/link", .Posix)? == "/p"
+        std.sys.Fs.symlink("/cycle_b", "/cycle_a")?
+        std.sys.Fs.symlink("/cycle_a", "/cycle_b")?
+        let r = try absolute_root("/cycle_a", .Posix)
+        assert r is .Err(e) && e.message == "cannot resolve the project path /cycle_a"
+    }
 }
 
 test "run_main prints the error to stderr and returns 2" {
@@ -494,5 +498,14 @@ test "load_hits keeps a missing absolute file outside the project and an inside 
         assert hits.len() == 2
         assert hits[0].file == "src/a.blood"
         assert hits[1].file == "/gone/a.blood"
+    }
+}
+
+test "path_exists reports a path that it cannot check" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.symlink("/cycle_b", "/cycle_a")?
+        std.sys.Fs.symlink("/cycle_a", "/cycle_b")?
+        let r = try path_exists("/cycle_a/x")
+        assert r is .Err(e) && e.message == "cannot check /cycle_a/x"
     }
 }
