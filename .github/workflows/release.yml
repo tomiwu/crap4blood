@@ -1,0 +1,151 @@
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag vX.Y.Z
+        required: true
+        type: string
+      dry-run:
+        description: Check and build only, publish nothing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    outputs:
+      commit: ${{ steps.check.outputs.commit }}
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Check the tag, the version and the changelog
+        id: check
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
+        run: python3 scripts/release.py check "$TAG" "$DRY_RUN" >>"$GITHUB_OUTPUT"
+
+  build-linux:
+    needs: validate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+      - uses: ./.github/actions/setup-blood
+      - name: Install Clang and lld
+        run: sudo apt-get update && sudo apt-get install -y clang lld
+      - name: Require a supported Clang
+        run: bash scripts/require-clang.sh
+      - name: Build the release binary
+        run: blood build crap4blood.main --release -o "$RUNNER_TEMP/crap4blood"
+      - name: Package the binary
+        run: python3 scripts/release.py package "$TAG" linux-x86_64 "$RUNNER_TEMP/crap4blood" dist
+      - name: Run the binary on the sample package
+        run: bash scripts/e2e.sh "$RUNNER_TEMP/crap4blood"
+      - name: Report the libraries and the newest glibc symbol version
+        run: |
+          {
+            ldd "$RUNNER_TEMP/crap4blood"
+            objdump -T "$RUNNER_TEMP/crap4blood" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1
+          } | sed 's/^[[:space:]]*/- /' | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-x86_64
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+
+  build-macos:
+    needs: validate
+    runs-on: macos-15
+    continue-on-error: true
+    timeout-minutes: 15
+    outputs:
+      complete: ${{ steps.complete.outputs.complete }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+      - uses: ./.github/actions/setup-blood
+      - name: Require a supported Clang
+        run: bash scripts/require-clang.sh
+      - name: Build the release binary
+        run: blood build crap4blood.main --release -o "$RUNNER_TEMP/crap4blood"
+      - name: Package the binary
+        run: python3 scripts/release.py package "$TAG" macos-arm64 "$RUNNER_TEMP/crap4blood" dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-arm64
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+      # With continue-on-error, a failed job can have the result "success". This output shows the real result.
+      - name: Report the complete build
+        id: complete
+        run: echo "complete=true" >>"$GITHUB_OUTPUT"
+
+  release:
+    needs: [validate, build-linux]
+    if: needs.validate.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: release-publication
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
+    env:
+      COMMIT: ${{ needs.validate.outputs.commit }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-x86_64
+          path: dist
+      - name: Publish the release
+        id: publish
+        run: |
+          python3 scripts/release.py publish "$TAG" "$COMMIT" dist
+          echo "published=true" >>"$GITHUB_OUTPUT"
+      - name: Move v0 to the newest 0.x release
+        run: python3 scripts/release.py move-v0 "$TAG"
+
+  publish-macos:
+    needs: [validate, release, build-macos]
+    if: ${{ !cancelled() && needs.release.outputs.published == 'true' && needs.build-macos.outputs.complete == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: release-publication
+    env:
+      COMMIT: ${{ needs.validate.outputs.commit }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+      - name: Add the archive and its checksum to the release
+        run: python3 scripts/release.py publish "$TAG" "$COMMIT" dist
