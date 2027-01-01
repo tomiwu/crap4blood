@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_repo import ROOT, check_e2e_wiring, check_env_sets, check_fixtures, check_self_crap, check_text, job_text
+from check_repo import ROOT, MAX_COMMENT_LINES, check_blood_rules, check_e2e_wiring, check_env_sets, check_fixtures, check_self_crap, check_text, job_text, scan_blood
 
 CI = ".github/workflows/ci.yml"
 CI_TEXT = (ROOT / CI).read_text(encoding="utf-8")
@@ -40,6 +40,47 @@ class CheckRepoTest(unittest.TestCase):
         read = 'let p = std.sys.Env.var("PWD")'
         self.assertEqual(check_env_sets({"src/main_tests.blood": test, "src/main.blood": read}), [])
         self.assertEqual(check_env_sets({"src/main_tests.blood": read, "src/main.blood": test}), [])
+
+    def test_only_main_provides_handlers(self):
+        main_fn = "namespace crap4blood\npub fn main() -> u8 {\n    provide { std.sys.Host } { run_main() }\n}\n"
+        self.assertEqual(check_blood_rules("src/main.blood", main_fn), [])
+        self.assertTrue(check_blood_rules("src/main.blood", main_fn.replace("fn main", "fn other")))
+        inner = "    provide { std.sys.Host } { x() }\n"
+        for item in ["layer L: S {\n", 'test "t" {\n', "impl T for S {\n    fn main() {\n"]:
+            with self.subTest(item=item):
+                self.assertTrue(check_blood_rules("src/main.blood", f"{main_fn}{item}{inner}}}\n"))
+        self.assertTrue(check_blood_rules("src/score.blood", main_fn))
+        self.assertTrue(check_text("src/score.blood", main_fn))
+        self.assertEqual(check_blood_rules("src/score.blood", 'let a = "provide { x }" // provide'), [])
+
+    def test_a_test_must_not_provide_a_real_handler(self):
+        fake = "provide { std.sys.MemFs, std.sys.Stdio.Capture } { run() }"
+        self.assertEqual(check_blood_rules("src/main_tests.blood", fake), [])
+        for real in ["std.sys.Host", "std.sys.SystemFs"]:
+            with self.subTest(real=real):
+                self.assertTrue(check_blood_rules("src/main_tests.blood", f"provide {{ {real} }} {{ run() }}"))
+
+    def test_comment_lines_have_a_maximum_for_each_file(self):
+        self.assertEqual(MAX_COMMENT_LINES, {"src/score.blood": 2, "src/report.blood": 1})
+        text = "// a\nlet x = 1 // b\n// c\n"
+        self.assertTrue(check_blood_rules("src/score.blood", text))
+        self.assertEqual(check_blood_rules("src/score.blood", "// a\nlet x = 1 // b\n"), [])
+        self.assertTrue(check_blood_rules("src/report.blood", "// a\n// b\n"))
+        self.assertEqual(check_blood_rules("src/other.blood", text), [])
+
+    def test_scanner_ignores_slashes_in_literals(self):
+        text = 'let a = "//"\nlet b = r#"//"x"#\nlet c = \'"\'\nlet d = "${f("//")}//"\nlet e = \'\\\'\'\n// real\n'
+        code, lines = scan_blood(text)
+        self.assertEqual(lines, {5})
+        self.assertNotIn("//", code)
+        self.assertEqual(len(code.splitlines()), len(text.splitlines()))
+        self.assertEqual(scan_blood('let s = "a${"}"}b" // c')[1], {0})
+        self.assertEqual(scan_blood('let s = "//" // c')[1], {0})
+
+    def test_the_repository_follows_the_blood_rules(self):
+        for path in ["src/score.blood", "src/report.blood", "src/main.blood", "src/main_tests.blood"]:
+            with self.subTest(path=path):
+                self.assertEqual(check_blood_rules(path, (ROOT / path).read_text(encoding="utf-8")), [])
 
     def test_accepts_clean_files(self):
         self.assertEqual(check_text("src/main.blood", "namespace crap4blood\nstd.sys.Fs.read_text(p)"), [])

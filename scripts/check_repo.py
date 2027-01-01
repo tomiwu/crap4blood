@@ -19,6 +19,75 @@ EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 ALLOWED_EMAIL = re.compile(r"@(?:example\.(?:com|org|invalid)|users\.noreply\.github\.com)$|@localhost$")
 EFFECTS = re.compile(r"\bstd\.sys\.(?:Fs|Process|Stdio|Env)\b|\bstd\.os\.")
 
+RAW_START = re.compile(r'r(#*)"')
+CHAR_LITERAL = re.compile(r"'(?:[^\\'\n]|\\u\{[0-9a-fA-F]+\}|\\.)'")
+IDENT_CHAR = re.compile(r"\w")
+
+
+def scan_blood(text):
+    """Blank strings, raw strings, character literals and comments. Return the code and the comment lines (from 0)."""
+    code, comment_lines, depths, in_string, i, line = [], set(), [], False, 0, 0
+    while i < len(text):
+        c = text[i]
+        end, blank = i + 1, True
+        if in_string:
+            if c == "\\" or text.startswith("$$", i):
+                end = i + 2
+            elif c == '"':
+                in_string = False
+            elif text.startswith("${", i):
+                depths.append(0)
+                in_string, end = False, i + 2
+        elif text.startswith("//", i):
+            comment_lines.add(line)
+            end = text.find("\n", i) if "\n" in text[i:] else len(text)
+        elif (m := RAW_START.match(text, i)) and not (i and IDENT_CHAR.match(text[i - 1])):
+            stop = text.find('"' + m.group(1), m.end())
+            end = len(text) if stop < 0 else stop + 1 + len(m.group(1))
+        elif c == '"':
+            in_string = True
+        elif (m := CHAR_LITERAL.match(text, i)):
+            end = m.end()
+        elif c == "}" and depths and depths[-1] == 0:
+            depths.pop()
+            in_string = True
+        else:
+            if depths and c in "{}":
+                depths[-1] += 1 if c == "{" else -1
+            blank = False
+        chunk = text[i:end]
+        code.append(re.sub(r"[^\n]", " ", chunk) if blank else chunk)
+        line += chunk.count("\n")
+        i = end
+    return "".join(code), comment_lines
+
+
+# The maximum number of comment lines for each refactored file. Later slices add their files.
+MAX_COMMENT_LINES = {"src/score.blood": 2, "src/report.blood": 1}
+REAL_HANDLER = re.compile(r"\bstd\.sys\.(?:Host|SystemFs)\b")
+PROVIDE = re.compile(r"\bprovide\b")
+TOP_ITEM = re.compile(r"^[^\s}@].*", re.M)
+MAIN_FN = re.compile(r"(?:pub\s+)?fn\s+main\b")
+
+
+def check_blood_rules(path, text):
+    """Only `main` provides handlers. A test never provides a real host handler. Some files have a comment limit."""
+    code, comment_lines = scan_blood(text)
+    errors = []
+    if path.endswith("_tests.blood"):
+        if REAL_HANDLER.search(code):
+            errors.append(f"{path}: a test must not provide a real host handler (std.sys.Host, std.sys.SystemFs)")
+    else:
+        for m in PROVIDE.finditer(code):
+            owners = TOP_ITEM.findall(code, 0, m.start())
+            if path != "src/main.blood" or not owners or not MAIN_FN.match(owners[-1]):
+                errors.append(f"{path}: only main in src/main.blood may provide handlers")
+                break
+    limit = MAX_COMMENT_LINES.get(path)
+    if limit is not None and len(comment_lines) > limit:
+        errors.append(f"{path}: {len(comment_lines)} comment lines, the maximum is {limit}")
+    return errors
+
 
 CI_PATH = ".github/workflows/ci.yml"
 REQUIRED_JOBS = ["check", "lint", "test", "build", "crap"]
@@ -131,6 +200,7 @@ def check_text(path, text):
     if path.startswith("src/") and path.endswith(".blood"):
         base = Path(path).name
         is_test = base.endswith("_tests.blood")
+        errors.extend(check_blood_rules(path, text))
         if not is_test and path != "src/main.blood" and EFFECTS.search(text):
             errors.append(f"{path}: side effects are allowed only in src/main.blood")
         if not is_test and '"PWD"' in text:
