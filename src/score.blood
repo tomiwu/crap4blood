@@ -28,8 +28,8 @@ pub struct ThresholdError {
 }
 
 pub fn parse_threshold(text: str) -> f64 fails { ThresholdError } {
-    let x = try { std.num.parse_f64(text)? } catch { _ => fail ThresholdError { text: text.clone() } }
-    if x > 0.0 && x.is_finite() { x } else { fail ThresholdError { text: text.clone() } }
+    if (try std.num.parse_f64(text)) is .Ok(x) && x > 0.0 && x.is_finite() { return x }
+    fail ThresholdError { text: text.clone() }
 }
 
 pub fn exceeds(score: f64, threshold: f64) -> bool {
@@ -40,14 +40,6 @@ pub fn count_failures(rows: Vec<Scored>, threshold: f64) -> u64 {
     rows.count { r => exceeds(r.crap, threshold) }
 }
 
-priv fn range_table(sources: Vec<Source>) -> Map<str, Vec<FnRange>> fails { RangeError } {
-    let table: Map<str, Vec<FnRange>> = Map.new()
-    for s in sources {
-        table.insert(s.file.clone(), find_ranges(tokenize(s.text)?)?)
-    }
-    table
-}
-
 priv fn score_def(d: Def, table: Map<str, Vec<FnRange>>, hits: Vec<Hit>) -> Scored fails { RangeError } {
     let .Some(ranges) = table.get_cloned(d.file) else { fail RangeError.NoSource { file: d.file.clone() } }
     let r = find_range(d.name, ranges)?
@@ -56,6 +48,9 @@ priv fn score_def(d: Def, table: Map<str, Vec<FnRange>>, hits: Vec<Hit>) -> Scor
 }
 
 pub fn analyze(defs: Vec<Def>, sources: Vec<Source>, hits: Vec<Hit>) -> Vec<Scored> fails { RangeError } {
-    let table = range_table(sources)?
+    let table: Map<str, Vec<FnRange>> = Map.new()
+    for s in sources {
+        table.insert(s.file.clone(), find_ranges(tokenize(s.text)?)?)
+    }
     [score_def(d, table, hits)? for d in defs]
 }

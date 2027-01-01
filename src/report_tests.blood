@@ -12,12 +12,11 @@ test "fixed formats numbers" {
     assert fixed(2.4, 1, 0) == "2"
 }
 
-test "padding" {
-    assert pad_left("7", 3, " ") == "  7"
-    assert pad_left("7", 3, "0") == "007"
-    assert pad_left("1234", 3, " ") == "1234"
-    assert pad_right("ab", 4) == "ab  "
-    assert pad_right("abcd", 2) == "abcd"
+test "padding fills a short text and never cuts a long text" {
+    assert padding("7", 3, " ") == "  "
+    assert padding("7", 3, "0") == "00"
+    assert padding("123", 3, " ") == ""
+    assert padding("1234", 3, " ") == ""
 }
 
 test "rows sort by CRAP, then file, start and name" {
@@ -41,6 +40,14 @@ test "the table lists columns, failing rows and a summary" {
     assert lines[1] == "src/a.blood    10  p.long_name   3   50.0%  4.13"
     assert lines[2] == "src/a.blood     3  p.f           1  100.0%  1.00"
     assert lines[3] == "PASS 2 functions"
+}
+
+test "the table aligns columns by byte length" {
+    let rows: Vec<Scored> = [row("é.blood", 1, "p.é", 2, 1.0), row("ab.blood", 1, "p.long_f", 1, 1.0)]
+    let text = render_table(rows, 6.0)
+    let lines = text.lines()
+    assert lines[1] == "é.blood     1  p.é       2  100.0%  2.00"
+    assert lines[2] == "ab.blood     1  p.long_f   1  100.0%  1.00"
 }
 
 test "a failing row ends with FAIL" {
