@@ -63,7 +63,7 @@ def scan_blood(text):
 
 
 # The maximum number of comment lines for each refactored file. Later slices add their files.
-MAX_COMMENT_LINES = {"src/score.blood": 2, "src/report.blood": 1, "src/lcov.blood": 2, "src/outline.blood": 2}
+MAX_COMMENT_LINES = {"src/ranges.blood": 8, "src/score.blood": 2, "src/report.blood": 1, "src/lcov.blood": 2, "src/outline.blood": 2}
 REAL_HANDLER = re.compile(r"\bstd\.sys\.(?:Host|SystemFs)\b")
 PROVIDE = re.compile(r"\bprovide\b")
 TOP_ITEM = re.compile(r"^[^\s}@].*", re.M)

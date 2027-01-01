@@ -1,11 +1,12 @@
 namespace crap4blood
 
 fn ranges_of(src: str) -> Vec<FnRange> {
-    source_ranges(src) ?? []
+    let r = try { find_ranges(tokenize(src)?)? }
+    r.ok() ?? []
 }
 
 fn fails_to_scan(src: str) -> bool {
-    let r = try source_ranges(src)
+    let r = try { find_ranges(tokenize(src)?)? }
     r.is_err()
 }
 
