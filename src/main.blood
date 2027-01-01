@@ -88,9 +88,19 @@ priv fn read_text(path: str) -> str needs { std.sys.Fs } fails { CliError } {
     try { std.sys.Fs.read_text(path)? } catch { _ => fail CliError { message: "cannot read $path" } }
 }
 
+// A file that cannot be resolved (deleted, or from another machine) keeps its own path and matches no source file.
+priv fn physical_alias(file: str) -> Alias needs { std.sys.Fs } {
+    let to = match (try std.sys.Fs.resolve(file)) {
+        .Ok(path) => path.clone(),
+        .Err(_) => file.clone(),
+    }
+    Alias { from: file.clone(), to }
+}
+
 priv fn load_hits(lcov: str, root: str, rules: PathRules) -> Vec<Hit> needs { std.sys.Fs } fails { CliError } {
     let text = read_text(lcov)?
-    try { parse_lcov(text, root, rules)? } catch { LcovError { line } => fail CliError { message: "invalid LCOV in $lcov at line $line" } }
+    let hits = try { parse_lcov(text, root, rules)? } catch { LcovError { line } => fail CliError { message: "invalid LCOV in $lcov at line $line" } }
+    relocate_hits(hits, [physical_alias(f) for f in outside_files(hits, rules)], root, rules)
 }
 
 priv fn run_map(project: str, dir: str) -> Result<std.sys.Output, std.sys.IoError> needs { std.sys.Process } {
@@ -157,17 +167,16 @@ pub fn report(project: str, dir: str, outline: str, hits: Vec<Hit>, rules: PathR
     built.code
 }
 
-pub fn working_dir_text(r: Result<str, std.sys.IoError>) -> str fails { CliError } {
+pub fn resolved_text(r: Result<str, std.sys.IoError>, project: str) -> str fails { CliError } {
     match r {
         .Ok(dir) => dir.clone(),
-        .Err(_) => fail CliError { message: "cannot get the working directory" },
+        .Err(_) => fail CliError { message: "cannot resolve the project path $project" },
     }
 }
 
-// LCOV files can have absolute paths, so the project root must be absolute.
+// LCOV files can have absolute paths, so the project root must be the physical path, without symbolic links.
 priv fn absolute_root(project: str, rules: PathRules) -> str needs { std.sys.Fs } fails { CliError } {
-    let cwd = working_dir_text(try std.sys.Fs.resolve("."))?
-    project_root(cwd, project, rules)
+    project_root(resolved_text(try std.sys.Fs.resolve(project), project)?, ".", rules)
 }
 
 pub fn bloodwork_command(project: str, lcov: str, dir: str) -> std.sys.Command {

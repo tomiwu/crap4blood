@@ -72,6 +72,15 @@ snapshot tests/sample >"$tmp/after"
 diff -u "$tmp/before" "$tmp/after" || fail "the project changed without PWD"
 no_leftovers "no PWD"
 
+# A symbolic link to the project, as the project argument and as the current directory, gives the same table.
+linked="$tmp/linked"
+ln -s "$(pwd)/tests/sample" "$linked"
+expect_exit 1 "project is a symbolic link, no --lcov" "$bin" "$linked"
+diff -u "$fixtures/sample.expected" "$tmp/out" || fail "the table of the linked project differs"
+(cd "$linked" && expect_exit 1 "current directory is a symbolic link, no --lcov" "$bin")
+diff -u "$fixtures/sample.expected" "$tmp/out" || fail "the table of the linked directory differs"
+no_leftovers "symbolic link"
+
 # A failing test in the analyzed project gives exit code 2 and no report.
 copy="$tmp/failing"
 cp -r tests/sample "$copy"

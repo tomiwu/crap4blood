@@ -143,6 +143,35 @@ pub fn normalize_path(path: str, root: str, rules: PathRules) -> str {
     }
 }
 
+pub struct Alias {
+    from: str
+    to: str
+}
+
+priv fn is_absolute(file: str, rules: PathRules) -> bool {
+    match rules {
+        .Posix => file.starts_with("/"),
+        .Windows => { let s = split_root(file); !s.prefix.is_empty() && s.rest.starts_with("/") },
+    }
+}
+
+pub fn outside_files(hits: Vec<Hit>, rules: PathRules) -> Vec<str> {
+    let files = [h.file.clone() for h in hits if is_absolute(h.file, rules)]
+    [files[i].clone() for i in Vec<u64>.from_fn(files.len()) { i => i } if !files.slice(0, i).contains(files[i])]
+}
+
+priv fn relocated(h: Hit, aliases: Vec<Alias>, root: str, rules: PathRules) -> Hit {
+    let file = match (aliases.find { a => a.from == h.file }) {
+        .Some(a) => normalize_path(a.to, root, rules),
+        .None => h.file.clone(),
+    }
+    Hit { file, line: h.line, hits: h.hits }
+}
+
+pub fn relocate_hits(hits: Vec<Hit>, aliases: Vec<Alias>, root: str, rules: PathRules) -> Vec<Hit> {
+    [relocated(h, aliases, root, rules) for h in hits]
+}
+
 // A hit gets the spelling of the matching source file, so that the lookup by name works for Windows names.
 priv fn source_spelling(file: str, files: Vec<str>, rules: PathRules) -> str {
     let key = fold_case(file, rules)
