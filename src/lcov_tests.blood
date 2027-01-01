@@ -1,13 +1,13 @@
 namespace crap4blood
 
 fn rejects(text: str) -> bool {
-    let r = try parse_lcov(text, "/p")
+    let r = try parse_lcov(text, "/p", .Posix)
     r.is_err()
 }
 
 test "reads SF and DA records and ignores other records" {
     let text = "TN:\nSF:src/a.blood\nFN:1,f\nDA:1,3\nDA:2,0,abc\nLF:2\nLH:1\nend_of_record\n"
-    let hits = parse_lcov(text, "/p")?
+    let hits = parse_lcov(text, "/p", .Posix)?
     assert hits.len() == 2
     assert hits[0].file == "src/a.blood"
     assert hits[0].line == 1
@@ -17,36 +17,36 @@ test "reads SF and DA records and ignores other records" {
 }
 
 test "keeps duplicate records for the same line" {
-    let hits = parse_lcov("SF:a\nDA:1,1\nDA:1,2\nend_of_record\n", "/p")?
+    let hits = parse_lcov("SF:a\nDA:1,1\nDA:1,2\nend_of_record\n", "/p", .Posix)?
     assert hits.len() == 2
 }
 
 test "normalizes absolute and relative paths" {
-    assert normalize_path("/p/src/a.blood", "/p") == "src/a.blood"
-    assert normalize_path("./src/a.blood", "/p") == "src/a.blood"
-    assert normalize_path("src/a.blood", "/p") == "src/a.blood"
-    assert normalize_path("/other/a.blood", "/p") == "/other/a.blood"
+    assert normalize_path("/p/src/a.blood", "/p", .Posix) == "src/a.blood"
+    assert normalize_path("./src/a.blood", "/p", .Posix) == "src/a.blood"
+    assert normalize_path("src/a.blood", "/p", .Posix) == "src/a.blood"
+    assert normalize_path("/other/a.blood", "/p", .Posix) == "/other/a.blood"
 }
 
 test "normalizes backslashes and dot segments" {
-    assert normalize_path("src\\a.blood", "/p") == "src/a.blood"
-    assert normalize_path(".\\src\\a.blood", "/p") == "src/a.blood"
-    assert normalize_path("/p/src/./x/../a.blood", "/p") == "src/a.blood"
-    assert normalize_path("src//a.blood", "/p") == "src/a.blood"
+    assert normalize_path("src\\a.blood", "/p", .Posix) == "src/a.blood"
+    assert normalize_path(".\\src\\a.blood", "/p", .Posix) == "src/a.blood"
+    assert normalize_path("/p/src/./x/../a.blood", "/p", .Posix) == "src/a.blood"
+    assert normalize_path("src//a.blood", "/p", .Posix) == "src/a.blood"
 }
 
 test "a path matches only when it is inside the root" {
-    assert normalize_path("/p/../q/a.blood", "/p") == "/q/a.blood"
-    assert normalize_path("/pq/a.blood", "/p") == "/pq/a.blood"
-    assert normalize_path("../a.blood", "/p") == "/a.blood"
-    assert normalize_path("../p/src/a.blood", "/p") == "src/a.blood"
-    assert normalize_path("src/a.blood", "/") == "src/a.blood"
-    assert normalize_path("/p/a.blood", "/") == "p/a.blood"
-    assert normalize_path("/a.blood", "/") == "a.blood"
+    assert normalize_path("/p/../q/a.blood", "/p", .Posix) == "/q/a.blood"
+    assert normalize_path("/pq/a.blood", "/p", .Posix) == "/pq/a.blood"
+    assert normalize_path("../a.blood", "/p", .Posix) == "/a.blood"
+    assert normalize_path("../p/src/a.blood", "/p", .Posix) == "src/a.blood"
+    assert normalize_path("src/a.blood", "/", .Posix) == "src/a.blood"
+    assert normalize_path("/p/a.blood", "/", .Posix) == "p/a.blood"
+    assert normalize_path("/a.blood", "/", .Posix) == "a.blood"
 }
 
 test "accepts CRLF line endings" {
-    let hits = parse_lcov("SF:a\r\nDA:1,2\r\nDA:2,0,xyz\r\nend_of_record\r\n", "/p")?
+    let hits = parse_lcov("SF:a\r\nDA:1,2\r\nDA:2,0,xyz\r\nend_of_record\r\n", "/p", .Posix)?
     assert hits.len() == 2
     assert hits[0].file == "a"
     assert hits[1].hits == 0
@@ -54,18 +54,18 @@ test "accepts CRLF line endings" {
 
 test "ignores every other record type" {
     let text = "TN:t\nVER:1\nSF:a\nFN:1,f\nFNDA:2,f\nFNF:1\nFNH:1\nBRDA:1,0,0,1\nBRF:1\nBRH:1\nDA:1,1\nLF:1\nLH:1\nend_of_record\n"
-    assert parse_lcov(text, "/p")?.len() == 1
+    assert parse_lcov(text, "/p", .Posix)?.len() == 1
 }
 
 test "records of two files" {
-    let hits = parse_lcov("SF:/p/a\nDA:1,1\nend_of_record\nSF:b\nDA:2,0\nend_of_record\n", "/p")?
+    let hits = parse_lcov("SF:/p/a\nDA:1,1\nend_of_record\nSF:b\nDA:2,0\nend_of_record\n", "/p", .Posix)?
     assert hits.len() == 2
     assert hits[0].file == "a"
     assert hits[1].file == "b"
 }
 
 test "empty input has no hits" {
-    assert parse_lcov("", "/p")?.len() == 0
+    assert parse_lcov("", "/p", .Posix)?.len() == 0
 }
 
 test "rejects DA before SF" {
@@ -90,25 +90,125 @@ test "rejects malformed DA records" {
 }
 
 test "reports the line number of the bad record" {
-    let r = try parse_lcov("SF:a\nDA:1,1\nDA:zz\n", "/p")
+    let r = try parse_lcov("SF:a\nDA:1,1\nDA:zz\n", "/p", .Posix)
     assert r is .Err(e) && e.line == 3
 }
 
 test "project_root joins the working directory and the project" {
-    assert project_root("/work", ".", false) == "/work"
-    assert project_root("/work", "sub/../p", false) == "/work/p"
-    assert project_root("/work", "/abs/p", false) == "/abs/p"
-    assert project_root(".", "/abs/p", false) == "/abs/p"
+    assert project_root("/work", ".", .Posix) == "/work"
+    assert project_root("/work", "sub/../p", .Posix) == "/work/p"
+    assert project_root("/work", "/abs/p", .Posix) == "/abs/p"
+    assert project_root(".", "/abs/p", .Posix) == "/abs/p"
 }
 
 test "project_root keeps a backslash on other systems than Windows" {
-    assert project_root("/work/a\\b", ".", false) == "/work/a\\b"
+    assert project_root("/work/a\\b", ".", .Posix) == "/work/a\\b"
+}
+
+fn win(path: str) -> str {
+    normalize_path(path, "C:\\work\\p", .Windows)
+}
+
+test "Windows rules give a relative path for each spelling of a file in the root" {
+    for spelling in ["src/main.blood", "src\\main.blood", "C:\\work\\p\\src\\main.blood", "C:/work/p/src/./x/../main.blood", "\\\\?\\C:\\work\\p\\src\\main.blood", "c:/WORK/p/src/main.blood"] {
+        assert win(spelling) == "src/main.blood"
+    }
+}
+
+test "Windows rules keep the spelling of the relative path" {
+    assert win("c:/work/P/Src/Main.blood") == "Src/Main.blood"
+}
+
+test "Windows rules do not match a file outside the root" {
+    assert win("D:\\work\\p\\src\\main.blood") == "D:/work/p/src/main.blood"
+    assert win("C:\\work\\pq\\src\\main.blood") == "C:/work/pq/src/main.blood"
+    assert win("C:\\work\\p\\..\\q\\main.blood") == "C:/work/q/main.blood"
+}
+
+test "Windows rules join a path that starts with a separator to the drive of the root" {
+    assert win("\\work\\p\\src\\main.blood") == "src/main.blood"
+    assert win("/other/main.blood") == "C:/other/main.blood"
+}
+
+test "Windows rules do not join a path with a drive and no separator" {
+    assert win("C:main.blood") == "C:main.blood"
+    assert win("D:main.blood") == "D:main.blood"
+}
+
+test "Windows rules handle a UNC root" {
+    let root = "\\\\server\\share\\p"
+    assert normalize_path("\\\\server\\share\\p\\src\\main.blood", root, .Windows) == "src/main.blood"
+    assert normalize_path("\\\\?\\UNC\\server\\share\\p\\src\\main.blood", root, .Windows) == "src/main.blood"
+    assert normalize_path("//SERVER/Share/p/src/main.blood", root, .Windows) == "src/main.blood"
+    assert normalize_path("\\\\server\\other\\p\\src\\main.blood", root, .Windows) == "//server/other/p/src/main.blood"
+    assert normalize_path("\\p\\src\\main.blood", root, .Windows) == "src/main.blood"
+    assert normalize_path("C:\\p\\src\\main.blood", root, .Windows) == "C:/p/src/main.blood"
+}
+
+test "Windows rules handle a drive root and a UNC share root" {
+    assert normalize_path("C:\\a.blood", "C:/", .Windows) == "a.blood"
+    assert normalize_path("D:\\a.blood", "C:/", .Windows) == "D:/a.blood"
+    assert normalize_path("\\\\s\\h\\a.blood", "\\\\s\\h", .Windows) == "a.blood"
+    assert normalize_path("\\\\s\\h2\\a.blood", "\\\\s\\h", .Windows) == "//s/h2/a.blood"
 }
 
 test "project_root gives forward slashes on Windows" {
-    assert project_root("C:\\work\\sample", ".", true) == "C:/work/sample"
-    assert project_root("C:\\work\\sample", "sub\\p", true) == "C:/work/sample/sub/p"
-    let root = project_root("C:\\work\\sample", ".", true)
-    assert normalize_path("src\\main.blood", root) == "src/main.blood"
-    assert normalize_path("./src/main.blood", root) == "src/main.blood"
+    assert project_root("C:\\work\\sample", ".", .Windows) == "C:/work/sample"
+    assert project_root("C:\\work\\sample", "sub\\p", .Windows) == "C:/work/sample/sub/p"
+    let root = project_root("C:\\work\\sample", ".", .Windows)
+    assert normalize_path("src\\main.blood", root, .Windows) == "src/main.blood"
+    assert normalize_path("./src/main.blood", root, .Windows) == "src/main.blood"
+}
+
+test "project_root accepts an absolute Windows project" {
+    assert project_root("C:\\work", "D:\\p", .Windows) == "D:/p"
+    assert project_root("C:\\work", ".", .Windows) == "C:/work"
+    assert project_root("C:\\work", "\\p", .Windows) == "C:/p"
+    assert project_root("C:\\work", "\\\\server\\share\\p", .Windows) == "//server/share/p"
+    assert project_root("\\\\?\\C:\\work", "sub", .Windows) == "C:/work/sub"
+    assert project_root("\\\\server\\share\\w", "..\\..\\..\\p", .Windows) == "//server/share/p"
+}
+
+test "parse_lcov uses the Windows rules for the root and each SF path" {
+    let text = "SF:C:\\work\\p\\src\\a.blood\nDA:1,1\nend_of_record\nSF:D:\\x\\a.blood\nDA:2,0\nend_of_record\n"
+    let hits = parse_lcov(text, "c:\\WORK\\p", .Windows)?
+    assert hits[0].file == "src/a.blood"
+    assert hits[1].file == "D:/x/a.blood"
+}
+
+test "Posix rules keep the case of a path" {
+    assert normalize_path("/p/A.blood", "/p", .Posix) == "A.blood"
+    assert normalize_path("/P/a.blood", "/p", .Posix) == "/P/a.blood"
+}
+
+fn hit_in(file: str) -> Hit {
+    Hit { file: file.clone(), line: 1, hits: 1 }
+}
+
+test "align_hits gives a hit the spelling of the source file on Windows" {
+    let hits = align_hits([hit_in("SRC/A.blood"), hit_in("x/b.blood")], ["src/a.blood"], .Windows)
+    assert hits[0].file == "src/a.blood"
+    assert hits[1].file == "x/b.blood"
+}
+
+test "align_hits keeps the case of file names on other systems" {
+    let hits = align_hits([hit_in("/p/A.blood"), hit_in("/p/a.blood")], ["/p/a.blood"], .Posix)
+    assert hits[0].file == "/p/A.blood"
+    assert hits[1].file == "/p/a.blood"
+}
+
+test "slash_file changes a backslash only on Windows" {
+    assert slash_file("src\\a.blood", .Windows) == "src/a.blood"
+    assert slash_file("src\\a.blood", .Posix) == "src\\a.blood"
+}
+
+test "path_rules selects the rules of a path flavor" {
+    assert path_rules(std.path.PathFlavor.Windows) == PathRules.Windows
+    assert path_rules(std.path.PathFlavor.Posix) == PathRules.Posix
+}
+
+test "Windows rules match an extended UNC prefix without regard to case" {
+    let root = "\\\\server\\share\\p"
+    assert normalize_path("\\\\?\\unc\\server\\share\\p\\src\\main.blood", root, .Windows) == "src/main.blood"
+    assert slash_file("\\\\?\\UnC\\server\\share\\p\\src\\main.blood", .Windows) == "//server/share/p/src/main.blood"
 }

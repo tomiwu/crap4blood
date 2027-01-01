@@ -269,14 +269,14 @@ test "lines of a nested function do not count for the outer function" {
 
 test "path spellings that name one file merge their records" {
     let text = "SF:/p/src/a\nDA:1,0\nend_of_record\nSF:./src/a\nDA:1,2\nend_of_record\nSF:src\\a\nDA:2,1\nend_of_record\n"
-    let c = function_cov(parse_lcov(text, "/p")?, "src/a", range("f", 1, 2))
+    let c = function_cov(parse_lcov(text, "/p", .Posix)?, "src/a", range("f", 1, 2))
     assert c.measured == 2
     assert c.covered == 2
 }
 
 test "a path with the same file name in another directory does not match" {
     let text = "SF:/p/other/a\nDA:1,1\nend_of_record\nSF:/q/src/a\nDA:1,1\nend_of_record\n"
-    assert function_cov(parse_lcov(text, "/p")?, "src/a", range("f", 1, 2)).measured == 0
+    assert function_cov(parse_lcov(text, "/p", .Posix)?, "src/a", range("f", 1, 2)).measured == 0
 }
 
 test "a function without coverage data has coverage 0" {

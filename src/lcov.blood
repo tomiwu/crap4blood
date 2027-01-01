@@ -11,29 +11,155 @@ pub struct Hit {
     hits: u64
 }
 
-priv fn slashes(path: str, windows: bool) -> str {
-    if windows { path.replace("\\", "/") } else { path.clone() }
+@derive(Copy, Eq, Show)
+pub enum PathRules {
+    Posix
+    Windows
+}
+
+pub fn path_rules(flavor: std.path.PathFlavor) -> PathRules {
+    match flavor {
+        .Windows => .Windows,
+        .Posix => .Posix,
+    }
+}
+
+priv struct Split {
+    prefix: str
+    rest: str
+}
+
+priv fn lower_ascii(b: u8) -> u8 {
+    if b >= 65 && b <= 90 { b + 32 } else { b }
+}
+
+priv fn is_drive(path: str) -> bool {
+    if path.len() < 2 || path.byte(1) != 58 {
+        return false
+    }
+    let letter = lower_ascii(path.byte(0))
+    letter >= 97 && letter <= 122
+}
+
+priv fn unc_prefix(path: str) -> str {
+    let parts = path.split("/")
+    if path.starts_with("//") && parts.len() > 3 && !parts[2].is_empty() && !parts[3].is_empty() {
+        "//${parts[2]}/${parts[3]}"
+    } else {
+        ""
+    }
+}
+
+priv fn split_root(path: str) -> Split {
+    let prefix = if is_drive(path) { path[0..2].clone() } else { unc_prefix(path) }
+    let rest = path[prefix.len()..path.len()].clone()
+    Split { prefix, rest }
+}
+
+priv fn extended_unc(path: str) -> bool {
+    fold_case(path, .Windows).starts_with("//?/unc/")
+}
+
+priv fn windows_slashes(path: str) -> str {
+    let slashed = path.replace("\\", "/")
+    if extended_unc(slashed) {
+        "//${slashed[8..slashed.len()]}"
+    } else if slashed.starts_with("//?/") {
+        slashed[4..slashed.len()].clone()
+    } else {
+        slashed
+    }
+}
+
+priv fn join_windows(base: str, path: str) -> str {
+    if !split_root(path).prefix.is_empty() {
+        path.clone()
+    } else if path.starts_with("/") {
+        "${split_root(base).prefix}$path"
+    } else {
+        "$base/$path"
+    }
+}
+
+// A path with a drive and no separator (`C:a`) has no fixed place, so it stays unchanged and matches no file.
+priv fn clean_windows(path: str) -> str {
+    let s = split_root(path)
+    if s.prefix.is_empty() {
+        std.path.normalize(path)
+    } else if s.rest.starts_with("/") {
+        "${s.prefix}${std.path.normalize(s.rest)}"
+    } else {
+        path.clone()
+    }
+}
+
+const UPPER: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+const LOWER: str = "abcdefghijklmnopqrstuvwxyz"
+
+priv fn fold_case(text: str, rules: PathRules) -> str {
+    match rules {
+        .Posix => text.clone(),
+        .Windows => Vec<u64>.from_fn(26) { i => i }.fold(text.clone()) { acc, i =>
+            acc.replace(UPPER[i..i + 1], LOWER[i..i + 1])
+        },
+    }
+}
+
+priv fn lcov_slashes(path: str, rules: PathRules) -> str {
+    match rules {
+        .Posix => path.replace("\\", "/"),
+        .Windows => windows_slashes(path),
+    }
+}
+
+priv fn join_clean(base: str, path: str, rules: PathRules) -> str {
+    match rules {
+        .Posix => std.path.normalize(std.path.join(base, path)),
+        .Windows => clean_windows(join_windows(base, path)),
+    }
 }
 
 // A backslash is a separator only on Windows. On other systems it can be part of a file name.
-pub fn project_root(cwd: str, project: str, windows: bool) -> str {
-    std.path.normalize(std.path.join(slashes(cwd, windows), slashes(project, windows)))
+pub fn slash_file(file: str, rules: PathRules) -> str {
+    match rules {
+        .Posix => file.clone(),
+        .Windows => windows_slashes(file),
+    }
+}
+
+pub fn project_root(cwd: str, project: str, rules: PathRules) -> str {
+    join_clean(slash_file(cwd, rules), slash_file(project, rules), rules)
 }
 
 // The `..` parts go first, so `/root/../other/a` stays outside the root.
-pub fn normalize_path(path: str, root: str) -> str {
-    let clean = std.path.normalize(std.path.join(root, path.replace("\\", "/")))
-    let prefix = if root.ends_with("/") { root.clone() } else { "$root/" }
-    if clean.starts_with(prefix) { clean[prefix.len()..clean.len()].clone() } else { clean }
+pub fn normalize_path(path: str, root: str, rules: PathRules) -> str {
+    let base = join_clean(slash_file(root, rules), ".", rules)
+    let clean = join_clean(base, lcov_slashes(path, rules), rules)
+    let prefix = if base.ends_with("/") { base.clone() } else { "$base/" }
+    if fold_case(clean, rules).starts_with(fold_case(prefix, rules)) {
+        clean[prefix.len()..clean.len()].clone()
+    } else {
+        clean
+    }
+}
+
+// A hit gets the spelling of the matching source file, so that the lookup by name works for Windows names.
+priv fn source_spelling(file: str, files: Vec<str>, rules: PathRules) -> str {
+    let key = fold_case(file, rules)
+    files.find { f => fold_case(f, rules) == key } ?? file.clone()
+}
+
+pub fn align_hits(hits: Vec<Hit>, files: Vec<str>, rules: PathRules) -> Vec<Hit> {
+    [Hit { file: source_spelling(h.file, files, rules), line: h.line, hits: h.hits } for h in hits]
 }
 
 priv fn parse_count(text: str, number: u64) -> u64 fails { LcovError } {
     try { std.num.parse_u64(text.trim())? } catch { _ => fail LcovError { line: number } }
 }
 
-priv fn parse_sf(rest: str, root: str, number: u64) -> str fails { LcovError } {
+priv fn parse_sf(rest: str, root: str, rules: PathRules, number: u64) -> str fails { LcovError } {
     if rest.trim().is_empty() { fail LcovError { line: number } }
-    normalize_path(rest.trim(), root)
+    normalize_path(rest.trim(), root, rules)
 }
 
 priv fn parse_hit(rest: str, file: str, number: u64) -> Hit fails { LcovError } {
@@ -49,9 +175,9 @@ priv struct Records {
     hits: Vec<Hit>
 }
 
-priv fn read_record(raw: str, move state: Records, root: str, number: u64) -> Records fails { LcovError } {
+priv fn read_record(raw: str, move state: Records, root: str, rules: PathRules, number: u64) -> Records fails { LcovError } {
     if raw.starts_with("SF:") {
-        Records { file: parse_sf(raw[3..raw.len()].clone(), root, number)?, hits: state.hits }
+        Records { file: parse_sf(raw[3..raw.len()].clone(), root, rules, number)?, hits: state.hits }
     } else if raw.starts_with("DA:") {
         state.hits.push(parse_hit(raw[3..raw.len()].clone(), state.file, number)?)
         state
@@ -60,10 +186,10 @@ priv fn read_record(raw: str, move state: Records, root: str, number: u64) -> Re
     }
 }
 
-pub fn parse_lcov(text: str, root: str) -> Vec<Hit> fails { LcovError } {
+pub fn parse_lcov(text: str, root: str, rules: PathRules) -> Vec<Hit> fails { LcovError } {
     let lines = text.lines()
     loop (i: u64 = 0, state: Records = Records { file: "", hits: [] }) {
         if i == lines.len() { break state.hits }
-        continue(i + 1, read_record(lines[i].trim(), move state, root, i + 1)?)
+        continue(i + 1, read_record(lines[i].trim(), move state, root, rules, i + 1)?)
     }
 }
