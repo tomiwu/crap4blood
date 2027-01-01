@@ -4,11 +4,11 @@ Scope: all Blood code in this repository. Use Blood 0.0.30 and the standard `pac
 
 ## 1. Design
 
-1. **Keep each concern in its own file.** The modules are `main`, `outline`, `exclude`, `lcov`, `ranges`, `score` and `report`. Reason: a change then touches a small part of the code.
+1. **Keep each concern in its own file.** The modules are `main`, `cli`, `io`, `outline`, `exclude`, `lcov`, `ranges`, `score` and `report`. Reason: a change then touches a small part of the code.
 2. **Compose the pipeline in `src/main.blood`.** Read, map, score and write. Reason: each step is easy to test alone.
 3. **Model the domain with structs and enums.** Use `Option` for a value that can be absent. Reason: the compiler finds mix-ups.
 4. **Use a trait or a service only when there are two or more real implementations, or when a test needs a replacement.** Reason: an abstraction has a cost.
-5. **Keep side effects at the edge.** Only `src/main.blood` reads files, runs processes, reads the environment and writes output. `main` in `src/main.blood` is the only place that provides real handlers (`provide`). All other code is pure or declares its effects with `needs` and `fails`. Use Blood services and effect declarations. Do not pass effect wrappers. `scripts/check_repo.py` checks these rules. Reason: pure code is predictable.
+5. **Keep side effects at the edge.** Only `src/io.blood` and `src/main.blood` have side effects. `src/io.blood` reads files, runs processes and writes the report. `src/main.blood` reads the arguments, composes the pipeline and prints errors. `main` in `src/main.blood` is the only place that provides real handlers (`provide`). All other code is pure or declares its effects with `needs` and `fails`. Use Blood services and effect declarations. Do not pass effect wrappers. `scripts/check_repo.py` checks these rules. Reason: pure code is predictable.
 6. **Write a unit test for each rule.** Put tests for `src/x.blood` in `src/x_tests.blood`. A test can provide in-memory or fake handlers. A test never provides a real host handler (`std.sys.Host`, `std.sys.SystemFs`). Reason: small tests find the exact failure.
 7. **Do not add external package dependencies.** Reason: the package stays simple to build.
 

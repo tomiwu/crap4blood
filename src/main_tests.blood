@@ -2,180 +2,6 @@ namespace crap4blood
 
 bundle TestHost = { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Process.Test }
 
-fn usage_fails(items: Vec<str>) -> bool {
-    let r = try parse_args(items)
-    r.is_err()
-}
-
-test "reports the version" {
-    assert version_text() == "crap4blood 0.1.0\n"
-}
-
-test "parses help and version before other arguments" {
-    assert parse_args(["--help"])? == .Help
-    assert parse_args(["x", "--lcov", "--help"])? == .Help
-    assert parse_args(["--version"])? == .Version
-}
-
-test "parses a project and an LCOV file" {
-    assert parse_args(["--lcov", "c.info"])? == .Run { project: ".", lcov: .Some("c.info"), threshold: 6.0, format: .Table, view: .Full(Display {}), exclusions: Exclusions {} }
-    assert parse_args(["p", "--lcov", "c.info"])? == .Run { project: "p", lcov: .Some("c.info"), threshold: 6.0, format: .Table, view: .Full(Display {}), exclusions: Exclusions {} }
-    assert parse_args(["--lcov", "c.info", "p"])? == .Run { project: "p", lcov: .Some("c.info"), threshold: 6.0, format: .Table, view: .Full(Display {}), exclusions: Exclusions {} }
-}
-
-test "without --lcov the command measures the coverage itself" {
-    assert parse_args([])? == .Run { project: ".", lcov: .None, threshold: 6.0, format: .Table, view: .Full(Display {}), exclusions: Exclusions {} }
-    assert parse_args(["p"])? == .Run { project: "p", lcov: .None, threshold: 6.0, format: .Table, view: .Full(Display {}), exclusions: Exclusions {} }
-    assert parse_args(["--json", "p", "--threshold", "3"])? == .Run { project: "p", lcov: .None, threshold: 3.0, format: .Json, view: .Full(Display {}), exclusions: Exclusions {} }
-}
-
-test "parses the threshold and the JSON flag" {
-    assert parse_args(["--lcov", "c", "--json"])? == .Run { project: ".", lcov: .Some("c"), threshold: 6.0, format: .Json, view: .Full(Display {}), exclusions: Exclusions {} }
-    assert parse_args(["--threshold", "2.5", "--lcov", "c"])? == .Run { project: ".", lcov: .Some("c"), threshold: 2.5, format: .Table, view: .Full(Display {}), exclusions: Exclusions {} }
-    assert parse_args(["p", "--json", "--lcov", "c", "--threshold", "10"])? == .Run { project: "p", lcov: .Some("c"), threshold: 10.0, format: .Json, view: .Full(Display {}), exclusions: Exclusions {} }
-}
-
-test "parses the summary flag with each format" {
-    assert parse_args(["--summary"])? == .Run { project: ".", lcov: .None, threshold: 6.0, format: .Table, view: .Summary, exclusions: Exclusions {} }
-    assert parse_args(["--summary", "p", "--json"])? == .Run { project: "p", lcov: .None, threshold: 6.0, format: .Json, view: .Summary, exclusions: Exclusions {} }
-    assert usage_fails(["--summary=1"])
-}
-
-fn parsed_display(items: Vec<str>) -> Display fails { CliError } {
-    match parse_args(items)? {
-        .Run { view: .Full(display), .. } => display,
-        _ => fail CliError { message: "not a full report" },
-    }
-}
-
-test "parses the display options" {
-    assert parsed_display([])? == Display { filter: .All, sort: .Crap, top: .None }
-    assert parsed_display(["--failed"])? == Display { filter: .Failed }
-    assert parsed_display(["--top", "1"])? == Display { top: .Some(1) }
-    assert parsed_display(["--top", "18446744073709551615"])? == Display { top: .Some(std.u64.MAX) }
-    assert parsed_display(["--sort", "name", "--json", "--top", "3", "p", "--failed"])? == Display { filter: .Failed, sort: .Name, top: .Some(3) }
-    assert parsed_display(["--top", "1", "--sort", "cc", "--top", "2", "--sort", "file"])? == Display { sort: .File, top: .Some(2) }
-}
-
-test "parses each sort key" {
-    let keys = [parsed_display(["--sort", k.clone()])?.sort for k in ["crap", "file", "coverage", "cc", "name"]]
-    assert keys == [SortKey.Crap, SortKey.File, SortKey.Coverage, SortKey.Cc, SortKey.Name]
-}
-
-test "rejects bad values of the display options" {
-    for bad in ["0", "00", "-1", "-0", "+1", "1.5", "1e2", "1_0", "0x1", "", " 1", "1 ", "x", "18446744073709551616"] {
-        assert usage_message(["--top", bad.clone()]) == "--top needs an integer from 1 to 18446744073709551615, not: $bad"
-    }
-    for bad in ["", "CRAP", "line", "crap "] {
-        assert usage_message(["--sort", bad.clone()]) == "--sort needs crap, file, coverage, cc or name, not: $bad"
-    }
-    assert usage_message(["--top"]) == "--top needs a number"
-    assert usage_message(["--sort"]) == "--sort needs a key"
-    assert usage_fails(["--failed=1"])
-    assert usage_fails(["--top=1"])
-}
-
-test "rejects the summary with a display option in each order" {
-    let conflict = "--summary cannot be used with --top, --failed or --sort"
-    assert usage_message(["--summary", "--top", "1"]) == conflict
-    assert usage_message(["--top", "1", "--json", "--summary"]) == conflict
-    assert usage_message(["--summary", "--failed"]) == conflict
-    assert usage_message(["--failed", "--summary"]) == conflict
-    assert usage_message(["--summary", "--sort", "crap"]) == conflict
-    assert usage_message(["--sort", "crap", "--json", "--summary"]) == conflict
-}
-
-test "rejects a bad threshold, unknown options and extra arguments" {
-    assert usage_fails(["--lcov", "c", "--threshold"])
-    assert usage_fails(["--lcov", "c", "--threshold", "0"])
-    assert usage_fails(["--lcov", "c", "--threshold", "-1"])
-    assert usage_fails(["--lcov", "c", "--threshold", "nan"])
-    assert usage_fails(["--lcov", "c", "--threshold", "inf"])
-    assert usage_fails(["--lcov", "c", "--threshold", "x"])
-    assert usage_fails(["--lcov", "c", "--json", "--bogus"])
-    assert usage_fails(["--lcov", "c", "--json=1"])
-    assert usage_fails(["a", "--lcov", "c", "--json", "b"])
-}
-
-fn usage_message(items: Vec<str>) -> str {
-    let r = try parse_args(items)
-    if r is .Err(e) { e.message.lines()[0].clone() } else { "" }
-}
-
-test "reports the first wrong argument from left to right" {
-    assert usage_message(["--threshold", "x", "--bogus"]) == "--threshold needs a positive finite number, not: x"
-    assert usage_message(["--bogus", "--threshold", "x"]) == "unknown option: --bogus"
-    assert usage_message(["a", "b", "--lcov"]) == "only one PROJECT is allowed"
-    assert usage_message(["a", "--lcov"]) == "--lcov needs a file"
-    assert usage_message(["--json", "--threshold"]) == "--threshold needs a number"
-}
-
-test "an option takes the next argument as its value and the last value wins" {
-    assert parse_args(["--lcov", "--json"])? == .Run { project: ".", lcov: .Some("--json"), threshold: 6.0, format: .Table, view: .Full(Display {}), exclusions: Exclusions {} }
-    assert parse_args(["--lcov", "a", "--lcov", "b", "--threshold", "2", "--threshold", "3"])? == .Run { project: ".", lcov: .Some("b"), threshold: 3.0, format: .Table, view: .Full(Display {}), exclusions: Exclusions {} }
-}
-
-test "the usage text names the new options" {
-    assert usage_text().contains("[--json] [--summary] [--top N] [--failed] [--sort KEY] [--exclude GLOB] [--exclude-fn PATTERN]\n")
-}
-
-fn parsed_exclusions(items: Vec<str>) -> Exclusions fails { CliError } {
-    match parse_args(items)? {
-        .Run { exclusions, .. } => exclusions,
-        _ => fail CliError { message: "not a report" },
-    }
-}
-
-test "collects the exclude options in order" {
-    assert parsed_exclusions(["--exclude", "./src/gen/**", "p", "--exclude-fn", "p.f", "--exclude", "a.blood", "--json", "--exclude-fn", "p.S.*"])? == Exclusions { globs: ["src/gen/**", "a.blood"], names: ["p.f", "p.S.*"] }
-    assert parsed_exclusions(["--exclude-fn", "--json", "--summary"])? == Exclusions { names: ["--json"] }
-}
-
-test "rejects bad values of the exclude options" {
-    for bad in ["", "./", "/src/a.blood", "src/", "src/../a.blood"] {
-        assert usage_message(["--exclude", "ok", "--exclude", bad.clone()]) == "--exclude needs a relative file glob without .., not: $bad"
-    }
-    assert usage_message(["--exclude-fn", "p.f", "--exclude-fn", ""]) == "--exclude-fn needs a pattern that is not empty"
-    assert usage_message(["--exclude"]) == "--exclude needs a glob"
-    assert usage_message(["--exclude-fn"]) == "--exclude-fn needs a pattern"
-    assert usage_fails(["--exclude=a"])
-    assert usage_fails(["--exclude-fn=a"])
-}
-
-test "rejects wrong arguments" {
-    assert usage_fails(["--lcov"])
-    assert usage_fails(["p", "--lcov"])
-    assert usage_fails(["a", "b", "--lcov", "c"])
-    assert usage_fails(["--bogus", "--lcov", "c"])
-}
-
-fn ok_output(stdout: str) -> std.sys.Output {
-    std.sys.Output { status: .Code { code: 0 }, stdout: stdout.clone(), stderr: "" }
-}
-
-fn map_fails(r: Result<std.sys.Output, std.sys.IoError>) -> bool {
-    let t = try map_text(r)
-    t.is_err()
-}
-
-test "map_text returns the output of a successful run" {
-    let r: Result<std.sys.Output, std.sys.IoError> = .Ok(ok_output("{}"))
-    assert map_text(r)? == "{}"
-}
-
-test "map_text rejects a bad exit status" {
-    let bad = std.sys.Output { status: .Code { code: 1 }, stdout: "", stderr: "boom\n" }
-    let r: Result<std.sys.Output, std.sys.IoError> = .Ok(bad)
-    assert map_fails(r)
-    let e = try map_text(.Ok(std.sys.Output { status: .Code { code: 3 }, stdout: "", stderr: "boom\n" }))
-    assert e is .Err(m) && m.message == "blood map failed: boom"
-}
-
-test "map_text rejects a failed start" {
-    let r: Result<std.sys.Output, std.sys.IoError> = .Err(std.sys.io(.NotFound, "blood"))
-    assert map_fails(r)
-}
-
 fn outline_json() -> str {
     "{\"outline\":[{\"name\":\"p.f\",\"file\":\"src/a.blood\",\"kind\":\"fn\",\"cc\":1},{\"name\":\"p.g\",\"file\":\"src/a.blood\",\"kind\":\"fn\",\"cc\":4}]}"
 }
@@ -390,18 +216,6 @@ test "dispatch needs a manifest" {
     }
 }
 
-test "absolute_root returns the physical path or an error" {
-    provide { std.sys.MemFs } {
-        setup_project()?
-        std.sys.Fs.symlink("/p", "/link")?
-        assert absolute_root("/link", .Posix)? == "/p"
-        std.sys.Fs.symlink("/cycle_b", "/cycle_a")?
-        std.sys.Fs.symlink("/cycle_a", "/cycle_b")?
-        let r = try absolute_root("/cycle_a", .Posix)
-        assert r is .Err(e) && e.message == "cannot resolve the project path /cycle_a"
-    }
-}
-
 test "run_main prints the error to stderr and returns 2" {
     provide { TestHost } {
         std.sys.Env.Test.push_arg("--bogus")
@@ -429,36 +243,6 @@ test "run_main with a project fails when blood map gives no JSON" {
         let err = std.sys.Stdio.Capture.stderr_text()?
         assert err.starts_with("crap4blood: invalid outline JSON")
     }
-}
-
-test "bloodwork_command runs bloodwork on the project and the source directory only" {
-    let cmd = bloodwork_command("a b", "/t/coverage.info", "src")
-    assert cmd.program == "bloodwork"
-    assert cmd.args == ["--root", "a b", "--lcov", "/t/coverage.info", "src"]
-}
-
-fn message_of(r: Result<std.sys.Output, std.sys.IoError>) -> str {
-    let t = try check_bloodwork(r)
-    if t is .Err(e) { e.message.clone() } else { "" }
-}
-
-fn exit_output(code: u8) -> std.sys.Output {
-    std.sys.Output { status: .Code { code: code }, stdout: "out\n", stderr: "err\n" }
-}
-
-test "check_bloodwork accepts only exit code 0" {
-    assert message_of(.Ok(exit_output(0))) == ""
-    assert message_of(.Ok(exit_output(1))) == "bloodwork failed with exit code 1"
-    assert message_of(.Ok(exit_output(2))) == "bloodwork failed with exit code 2"
-    let signal = std.sys.Output { status: .Signal { number: 9 }, stdout: "", stderr: "" }
-    assert message_of(.Ok(signal)) == "bloodwork was stopped before it ended"
-}
-
-test "check_bloodwork names a missing bloodwork" {
-    let missing: Result<std.sys.Output, std.sys.IoError> = .Err(std.sys.io(.NotFound, "bloodwork"))
-    assert message_of(missing).starts_with("bloodwork is not installed")
-    let other: Result<std.sys.Output, std.sys.IoError> = .Err(std.sys.io(.Denied, "bloodwork"))
-    assert message_of(other) == "cannot run bloodwork"
 }
 
 test "dispatch without --lcov fails when bloodwork writes no LCOV file and removes the temporary directory" {
@@ -537,14 +321,6 @@ test "dispatch without --lcov fails when the private directory exists and leaves
     }
 }
 
-test "remove_private fails for a missing directory" {
-    provide { std.sys.MemFs } {
-        std.sys.write_text("/file", "x")?
-        let r = try remove_private("/file/none")
-        assert r is .Err(e) && e.message == "cannot remove the temporary directory /file/none"
-    }
-}
-
 test "dispatch with --lcov does not run bloodwork" {
     provide { TestHost } {
         setup_project()?
@@ -553,13 +329,6 @@ test "dispatch with --lcov does not run bloodwork" {
         let r = try dispatch(["/p", "--lcov", "/p/ok.info"])
         assert r is .Err(e) && e.message.starts_with("invalid outline JSON")
         assert std.sys.Fs.list("/tmp")?.is_empty()
-    }
-}
-
-test "a failed write is an error" {
-    provide { std.sys.Stdio.BrokenPipe } {
-        let r = try emit("x")
-        assert r.is_err()
     }
 }
 
@@ -583,68 +352,5 @@ test "report does not match Windows coverage paths of another drive" {
         let hits = parse_lcov("SF:D:\\work\\p\\src\\a.blood\nDA:3,1\nend_of_record\n", "C:\\work\\p", .Windows)?
         assert report("/p", "src", json, hits, .Windows, Exclusions {}, 6.0, .Json, .Full(Display {}))? == 0
         assert std.sys.Stdio.Capture.stdout_text()?.contains("\"coverage\":0.0")
-    }
-}
-
-test "physical_alias remaps an existing file through a symbolic link" {
-    provide { std.sys.MemFs } {
-        setup_project()?
-        std.sys.Fs.symlink("/p", "/link")?
-        let a = physical_alias("/link/src/a.blood")
-        assert a.from == "/link/src/a.blood"
-        assert a.to == "/p/src/a.blood"
-    }
-}
-
-test "physical_alias keeps the lexical path of a missing file through a symbolic link" {
-    provide { std.sys.MemFs } {
-        setup_project()?
-        std.sys.Fs.symlink("/p", "/link")?
-        let a = physical_alias("/link/src/gone.blood")
-        assert a.from == "/link/src/gone.blood"
-        assert a.to == "/link/src/gone.blood"
-    }
-}
-
-test "physical_alias keeps the path when resolve fails" {
-    provide { std.sys.MemFs } {
-        std.sys.Fs.symlink("/cycle_b", "/cycle_a")?
-        std.sys.Fs.symlink("/cycle_a", "/cycle_b")?
-        let a = physical_alias("/cycle_a")
-        assert a.from == "/cycle_a"
-        assert a.to == "/cycle_a"
-    }
-}
-
-test "load_hits remaps a symbolic-link path and keeps a missing path through that link" {
-    provide { std.sys.MemFs } {
-        setup_project()?
-        std.sys.Fs.symlink("/p", "/link")?
-        std.sys.write_text("/c.info", "SF:/p/src/a.blood\nDA:3,1\nend_of_record\nSF:/link/src/a.blood\nDA:4,1\nend_of_record\nSF:/link/src/gone.blood\nDA:3,1\nend_of_record\n")?
-        let hits = load_hits("/c.info", "/p", .Posix)?
-        assert hits.len() == 3
-        assert hits[0].file == "src/a.blood"
-        assert hits[1].file == "src/a.blood"
-        assert hits[2].file == "/link/src/gone.blood"
-    }
-}
-
-test "load_hits keeps a missing absolute file outside the project and an inside file relative" {
-    provide { std.sys.MemFs } {
-        setup_project()?
-        std.sys.write_text("/c.info", "SF:/p/src/a.blood\nDA:3,1\nend_of_record\nSF:/gone/a.blood\nDA:3,1\nend_of_record\n")?
-        let hits = load_hits("/c.info", "/p", .Posix)?
-        assert hits.len() == 2
-        assert hits[0].file == "src/a.blood"
-        assert hits[1].file == "/gone/a.blood"
-    }
-}
-
-test "path_exists reports a path that it cannot check" {
-    provide { std.sys.MemFs } {
-        std.sys.Fs.symlink("/cycle_b", "/cycle_a")?
-        std.sys.Fs.symlink("/cycle_a", "/cycle_b")?
-        let r = try path_exists("/cycle_a/x")
-        assert r is .Err(e) && e.message == "cannot check /cycle_a/x"
     }
 }

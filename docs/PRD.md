@@ -83,7 +83,9 @@ crap4blood --version
 ## Layout
 
 - `package.blood`: the package manifest.
-- `src/main.blood`: command line, files, processes and output.
+- `src/main.blood`: compose the pipeline and return the exit code.
+- `src/cli.blood`: parse the command line.
+- `src/io.blood`: files, processes and output.
 - `src/outline.blood`: read the JSON of `blood map`.
 - `src/lcov.blood`: read LCOV.
 - `src/ranges.blood`: find function ranges and calculate coverage.

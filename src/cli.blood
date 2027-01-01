@@ -1,0 +1,133 @@
+namespace crap4blood
+
+@derive(Show)
+pub struct CliError {
+    message: str
+}
+
+@derive(Eq, Show)
+pub enum Cli {
+    Help
+    Version
+    Run { project: str, lcov: Option<str>, threshold: f64, format: Format, view: View, exclusions: Exclusions }
+}
+
+pub fn version_text() -> str {
+    "crap4blood 0.1.0\n"
+}
+
+pub fn usage_text() -> str {
+    "usage: crap4blood [PROJECT] [--lcov FILE] [--threshold N] [--json] [--summary] [--top N] [--failed] [--sort KEY] [--exclude GLOB] [--exclude-fn PATTERN]\n       crap4blood --help\n       crap4blood --version\n"
+}
+
+priv fn usage_error(message: str) -> CliError {
+    CliError { message: "$message\n${usage_text()}" }
+}
+
+priv fn option_value(args: Vec<str>, i: u64, missing: str) -> str fails { CliError } {
+    args.get_cloned(i) ?? fail usage_error(missing)
+}
+
+priv fn threshold_value(text: str) -> f64 fails { CliError } {
+    parse_threshold(text) ?? fail usage_error("--threshold needs a positive finite number, not: $text")
+}
+
+priv fn top_value(text: str) -> u64 fails { CliError } {
+    let parsed: Option<u64> = try std.num.parse_u64(text)
+    match parsed {
+        .Some(n) if n > 0 && !text.starts_with("+") => n,
+        _ => fail usage_error("--top needs an integer from 1 to ${std.u64.MAX}, not: $text"),
+    }
+}
+
+priv fn sort_value(text: str) -> SortKey fails { CliError } {
+    let keys: Vec<(str, SortKey)> = [("crap", .Crap), ("file", .File), ("coverage", .Coverage), ("cc", .Cc), ("name", .Name)]
+    [key.1 for key in keys if key.0 == text].get_cloned(0) ?? fail usage_error("--sort needs crap, file, coverage, cc or name, not: $text")
+}
+
+priv fn glob_value(text: str) -> str fails { CliError } {
+    path_glob(text, path_rules(std.path.host_flavor())) ?? fail usage_error("--exclude needs a relative file glob without .., not: $text")
+}
+
+priv fn pattern_value(text: str) -> str fails { CliError } {
+    if text.is_empty() { fail usage_error("--exclude-fn needs a pattern that is not empty") }
+    text.clone()
+}
+
+priv fn positional(project: Option<str>, arg: str) -> str fails { CliError } {
+    if arg.starts_with("-") {
+        fail usage_error("unknown option: $arg")
+    }
+    if project.is_some() {
+        fail usage_error("only one PROJECT is allowed")
+    }
+    arg.clone()
+}
+
+priv struct RunOptions {
+    project: Option<str>
+    lcov: Option<str>
+    threshold: f64
+    format: Format
+    summary: bool
+    display: Option<Display>
+    exclusions: Exclusions
+}
+
+priv fn selected_view(summary: bool, display: Option<Display>) -> View fails { CliError } {
+    match (summary, display) {
+        (true, .Some(_)) => fail usage_error("--summary cannot be used with --top, --failed or --sort"),
+        (true, .None) => .Summary,
+        (false, _) => .Full(display ?? Display {}),
+    }
+}
+
+priv fn with_argument(move options: RunOptions, arg: str) -> RunOptions fails { CliError } {
+    match arg {
+        "--json" => RunOptions { format: .Json, ..options },
+        "--summary" => RunOptions { summary: true, ..options },
+        "--failed" => RunOptions { display: .Some(Display { filter: .Failed, ..options.display ?? Display {} }), ..options },
+        _ => RunOptions { project: .Some(positional(options.project, arg)?), ..options },
+    }
+}
+
+priv fn with_exclusion(move options: RunOptions, args: Vec<str>, i: u64) -> (u64, RunOptions) fails { CliError } {
+    match args[i] {
+        "--exclude" => options.exclusions.globs.push(glob_value(option_value(args, i + 1, "--exclude needs a glob")?)?),
+        "--exclude-fn" => options.exclusions.names.push(pattern_value(option_value(args, i + 1, "--exclude-fn needs a pattern")?)?),
+        arg => return (i + 1, with_argument(move options, arg)?),
+    }
+    (i + 2, options)
+}
+
+priv fn with_option(move options: RunOptions, args: Vec<str>, i: u64) -> (u64, RunOptions) fails { CliError } {
+    let display = options.display ?? Display {}
+    match args[i] {
+        "--lcov" => (i + 2, RunOptions { lcov: .Some(option_value(args, i + 1, "--lcov needs a file")?), ..options }),
+        "--threshold" => (i + 2, RunOptions { threshold: threshold_value(option_value(args, i + 1, "--threshold needs a number")?)?, ..options }),
+        "--top" => (i + 2, RunOptions { display: .Some(Display { top: .Some(top_value(option_value(args, i + 1, "--top needs a number")?)?), ..display }), ..options }),
+        "--sort" => (i + 2, RunOptions { display: .Some(Display { sort: sort_value(option_value(args, i + 1, "--sort needs a key")?)?, ..display }), ..options }),
+        _ => with_exclusion(move options, args, i)?,
+    }
+}
+
+priv fn parse_run(args: Vec<str>) -> Cli fails { CliError } {
+    loop (i: u64 = 0, options = RunOptions { project: .None, lcov: .None, threshold: default_threshold(), format: .Table, summary: false, display: .None, exclusions: Exclusions {} }) {
+        if i >= args.len() {
+            let RunOptions { project, lcov, threshold, format, summary, display, exclusions } = options
+            return .Run { project: project ?? ".", lcov, threshold, format, view: selected_view(summary, display)?, exclusions }
+        }
+        let (next, updated) = with_option(move options, args, i)?
+        continue(next, updated)
+    }
+}
+
+pub fn parse_args(args: Vec<str>) -> Cli fails { CliError } {
+    if args.contains("--help") {
+        .Help
+    } else if args.contains("--version") {
+        .Version
+    } else {
+        parse_run(args)?
+    }
+}

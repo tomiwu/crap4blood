@@ -9,16 +9,17 @@ Blood project
    +-- source files --------------------------------------------------------------> ranges
 ```
 
-1. `src/main.blood` reads the arguments and runs the external commands.
-2. `src/outline.blood` reads the functions and their complexity.
-3. `src/exclude.blood` checks the path globs of `--exclude`. It removes the functions that match these globs or the patterns of `--exclude-fn`.
-4. `src/lcov.blood` reads the coverage data.
-5. `src/ranges.blood` finds the line range of each function and calculates its coverage.
-6. `src/score.blood` calculates the CRAP score.
-7. `src/report.blood` selects and sorts the displayed functions. It makes the table or the JSON report, or a summary in one of these formats.
-8. `src/main.blood` writes the report and returns the exit code.
+1. `src/cli.blood` parses the arguments.
+2. `src/io.blood` reads the files and runs the external commands.
+3. `src/outline.blood` reads the functions and their complexity.
+4. `src/exclude.blood` checks the path globs of `--exclude`. It removes the functions that match these globs or the patterns of `--exclude-fn`.
+5. `src/lcov.blood` reads the coverage data.
+6. `src/ranges.blood` finds the line range of each function and calculates its coverage.
+7. `src/score.blood` calculates the CRAP score.
+8. `src/report.blood` selects and sorts the displayed functions. It makes the table or the JSON report, or a summary in one of these formats.
+9. `src/main.blood` composes these steps, writes the report through `src/io.blood` and returns the exit code.
 
-Only `src/main.blood` does input and output. The other modules are pure.
+Only `src/io.blood` and `src/main.blood` have side effects. The other modules are pure.
 
 The main package loads only `src/`. `tests/sample/` is a separate package. Run its checks from its own directory: `(cd tests/sample && blood test)`.
 
