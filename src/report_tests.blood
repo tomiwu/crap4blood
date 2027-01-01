@@ -197,10 +197,27 @@ test "the JSON summary escapes the worst function" {
     assert text.lines().len() == 1
 }
 
-test "render selects the format and the view" {
-    let rows: Vec<Scored> = [row("a", 1, "p.f", 1, 1.0)]
-    assert render(rows, 6.0, .Table, .Full(Display {})) == render_table(rows, 6.0, Display {})
-    assert render(rows, 6.0, .Json, .Full(Display {})) == render_json(rows, 6.0, Display {})
-    assert render(rows, 6.0, .Table, .Summary) == render_summary(rows, 6.0)
-    assert render(rows, 6.0, .Json, .Summary) == render_json_summary(rows, 6.0)
+test "render selects the view and the format" {
+    let rows: Vec<Scored> = [row("a", 1, "p.f", 3, 0.0), row("a", 5, "p.g", 1, 1.0)]
+    let display = Display { sort: .Name, top: .Some(1) }
+    assert render(rows, 6.0, .Full(.Table, display)) == render_table(rows, 6.0, display)
+    assert render(rows, 6.0, .Full(.Json, display)) == render_json(rows, 6.0, display)
+    assert render(rows, 6.0, .Full(.Markdown, display)) == render_markdown(rows, 6.0, display)
+    assert render(rows, 6.0, .Full(.Github, display)) == render_github(rows, 6.0, display)
+    assert render(rows, 6.0, .Full(.Sarif, display)) == render_sarif(rows, 6.0, display)
+    assert render(rows, 6.0, .Summary(.Table)) == render_summary(rows, 6.0)
+    assert render(rows, 6.0, .Summary(.Json)) == render_json_summary(rows, 6.0)
+    assert render(rows, 6.0, .Summary(.Markdown)) == render_markdown_summary(rows, 6.0)
+}
+
+test "the displayed failures are the failing functions that the limit keeps" {
+    let rows = mixed_rows()
+    assert names(displayed_failures(rows, 4.125, Display {})) == ["a.b", "b.c"]
+    assert names(displayed_failures(rows, 4.0, Display { sort: .Name, top: .Some(3) })) == ["a.b"]
+    assert displayed_failures(rows, 6.0, Display { sort: .Cc, top: .Some(1) }).len() == 1
+    assert displayed_failures(rows, 12.5, Display {}).is_empty()
+}
+
+test "the failure message rounds the score and the threshold" {
+    assert failure_message(row("a", 1, "p.f", 3, 0.5), 4.125) == "p.f has CRAP 4.13, threshold 4.13"
 }

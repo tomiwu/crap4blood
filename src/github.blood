@@ -1,0 +1,18 @@
+namespace crap4blood
+
+priv fn command_data(text: str) -> str {
+    text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+}
+
+priv fn command_property(text: str) -> str {
+    command_data(text).replace(":", "%3A").replace(",", "%2C")
+}
+
+priv fn annotation(r: Scored, threshold: f64) -> str {
+    let message = command_data(failure_message(r, threshold))
+    "::error file=${command_property(r.file)},line=${r.start},endLine=${r.end},title=CRAP::$message\n"
+}
+
+pub fn render_github(rows: Vec<Scored>, threshold: f64, display: Display) -> str {
+    std.text.join([annotation(r, threshold) for r in displayed_failures(rows, threshold, display)], "")
+}
