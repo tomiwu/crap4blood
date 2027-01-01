@@ -12,13 +12,6 @@ pub enum Cli {
     Run { project: str, lcov: Option<str>, threshold: f64, format: Format }
 }
 
-priv struct Opts {
-    project: Option<str>
-    lcov: Option<str>
-    threshold: f64
-    format: Format
-}
-
 pub fn version_text() -> str {
     "crap4blood 0.1.0\n"
 }
@@ -31,46 +24,40 @@ priv fn usage_error(message: str) -> CliError {
     CliError { message: "$message\n${usage_text()}" }
 }
 
-priv fn value(args: Vec<str>, i: u64, missing: str) -> str fails { CliError } {
-    let .Some(text) = args.get_cloned(i + 1) else { fail usage_error(missing) }
-    text
+priv fn option_value(args: Vec<str>, mut i: u64, missing: str) -> str fails { CliError } {
+    i += 1
+    args.get_cloned(i) ?? fail usage_error(missing)
 }
 
-priv fn with_threshold(move o: Opts, text: str) -> Opts fails { CliError } {
-    let threshold = try { parse_threshold(text)? } catch { _ => fail usage_error("--threshold needs a positive finite number, not: $text") }
-    Opts { threshold, ..o }
+priv fn threshold_value(text: str) -> f64 fails { CliError } {
+    try { parse_threshold(text)? } catch { _ => fail usage_error("--threshold needs a positive finite number, not: $text") }
 }
 
-priv fn with_project(move o: Opts, arg: str) -> Opts fails { CliError } {
-    if o.project.is_some() {
-        fail usage_error("only one PROJECT is allowed")
-    }
-    Opts { project: .Some(arg.clone()), ..o }
-}
-
-priv fn positional(move o: Opts, arg: str) -> Opts fails { CliError } {
+priv fn positional(project: Option<str>, arg: str) -> str fails { CliError } {
     if arg.starts_with("-") {
         fail usage_error("unknown option: $arg")
     }
-    with_project(o, arg)?
-}
-
-priv fn take(move o: Opts, args: Vec<str>, i: u64) -> (Opts, u64) fails { CliError } {
-    match args[i] {
-        "--lcov" => (Opts { lcov: .Some(value(args, i, "--lcov needs a file")?), ..o }, i + 2),
-        "--threshold" => (with_threshold(o, value(args, i, "--threshold needs a number")?)?, i + 2),
-        "--json" => (Opts { format: .Json, ..o }, i + 1),
-        arg => (positional(o, arg)?, i + 1),
+    if project.is_some() {
+        fail usage_error("only one PROJECT is allowed")
     }
+    arg.clone()
 }
 
 priv fn parse_run(args: Vec<str>) -> Cli fails { CliError } {
-    loop (i: u64 = 0, o: Opts = Opts { project: .None, lcov: .None, threshold: default_threshold(), format: .Table }) {
-        if i == args.len() {
-            break .Run { project: o.project ?? ".", lcov: o.lcov, threshold: o.threshold, format: o.format }
+    let project: Option<str> = .None
+    let lcov: Option<str> = .None
+    let threshold = default_threshold()
+    let format = Format.Table
+    let i: u64 = 0
+    loop {
+        let .Some(arg) = args.get_cloned(i) else { return .Run { project: project ?? ".", lcov, threshold, format } }
+        match arg {
+            "--lcov" => { lcov = .Some(option_value(args, mut i, "--lcov needs a file")?) },
+            "--threshold" => { threshold = threshold_value(option_value(args, mut i, "--threshold needs a number")?)? },
+            "--json" => { format = .Json },
+            _ => { project = .Some(positional(project, arg)?) },
         }
-        let (opts, next) = take(move o, args, i)?
-        continue(next, opts)
+        i += 1
     }
 }
 
@@ -89,38 +76,16 @@ priv fn read_text(path: str) -> str needs { std.sys.Fs } fails { CliError } {
 }
 
 // `Fs.resolve` succeeds for a missing path, so a missing or unresolved file keeps its lexical path.
-priv fn present(file: str) -> bool needs { std.sys.Fs } {
-    match (try std.sys.Fs.exists(file)) {
-        .Ok(found) => found,
-        .Err(_) => false,
-    }
-}
-
-priv fn resolved_or_same(file: str) -> str needs { std.sys.Fs } {
-    match (try std.sys.Fs.resolve(file)) {
-        .Ok(path) => path,
-        .Err(_) => file.clone(),
-    }
-}
-
 priv fn physical_alias(file: str) -> Alias needs { std.sys.Fs } {
-    Alias { from: file.clone(), to: if present(file) { resolved_or_same(file) } else { file.clone() } }
+    let found = std.sys.Fs.exists(file) ?? false
+    let to = if found { std.sys.Fs.resolve(file) ?? file.clone() } else { file.clone() }
+    Alias { from: file.clone(), to }
 }
 
 priv fn load_hits(lcov: str, root: str, rules: PathRules) -> Vec<Hit> needs { std.sys.Fs } fails { CliError } {
     let text = read_text(lcov)?
     let hits = try { parse_lcov(text, root, rules)? } catch { LcovError { line } => fail CliError { message: "invalid LCOV in $lcov at line $line" } }
     relocate_hits(hits, [physical_alias(f) for f in outside_files(hits, rules)], root, rules)
-}
-
-priv fn run_map(project: str, dir: str) -> Result<std.sys.Output, std.sys.IoError> needs { std.sys.Process } {
-    let cmd = std.sys.command("blood")
-    std.sys.arg(mut cmd, "map")
-    std.sys.arg(mut cmd, dir)
-    std.sys.arg(mut cmd, "--outline")
-    std.sys.arg(mut cmd, "--json")
-    std.sys.in_dir(mut cmd, project)
-    try std.sys.Process.run_status(cmd)
 }
 
 pub fn map_text(r: Result<std.sys.Output, std.sys.IoError>) -> str fails { CliError } {
@@ -132,25 +97,14 @@ pub fn map_text(r: Result<std.sys.Output, std.sys.IoError>) -> str fails { CliEr
 }
 
 priv fn path_exists(path: str) -> bool needs { std.sys.Fs } fails { CliError } {
-    try {
-        std.sys.Fs.exists(path)?
-    } catch {
-        _ => fail CliError { message: "cannot check $path" }
-    }
-}
-
-priv fn nested_packages(project: str, defs: Vec<Def>) -> Vec<str> needs { std.sys.Fs } fails { CliError } {
-    [d.clone() for d in parent_dirs(defs) if path_exists("$project/$d/package.blood")?]
+    try { std.sys.Fs.exists(path)? } catch { _ => fail CliError { message: "cannot check $path" } }
 }
 
 priv fn load_defs(project: str, dir: str, json: str, rules: PathRules) -> Vec<Def> needs { std.sys.Fs } fails { CliError } {
     let parsed = try { parse_outline(json)? } catch { OutlineError { reason } => fail CliError { message: reason.clone() } }
     let all = [Def { file: slash_file(d.file, rules), name: d.name.clone(), kind: d.kind.clone(), cc: d.cc } for d in parsed]
-    select_functions(all, dir, nested_packages(project, all)?)
-}
-
-priv fn load_sources(project: str, defs: Vec<Def>) -> Vec<Source> needs { std.sys.Fs } fails { CliError } {
-    [Source { file: f.clone(), text: read_text("$project/$f")? } for f in distinct_files(defs)]
+    let nested = [d.clone() for d in parent_dirs(all) if path_exists("$project/$d/package.blood")?]
+    select_functions(all, dir, nested)
 }
 
 priv fn emit(text: str) -> () needs { std.sys.Stdio } fails { CliError } {
@@ -172,105 +126,66 @@ pub fn report(project: str, dir: str, outline: str, hits: Vec<Hit>, rules: PathR
     if defs.is_empty() {
         fail CliError { message: "no functions found in $project" }
     }
-    let built = build_report(defs, load_sources(project, defs)?, hits, rules, threshold, format)?
+    let sources = [Source { file: f.clone(), text: read_text("$project/$f")? } for f in distinct_files(defs)]
+    let built = build_report(defs, sources, hits, rules, threshold, format)?
     emit(built.text)?
     built.code
 }
 
-pub fn resolved_text(r: Result<str, std.sys.IoError>, project: str) -> str fails { CliError } {
-    match r {
-        .Ok(dir) => dir.clone(),
-        .Err(_) => fail CliError { message: "cannot resolve the project path $project" },
-    }
-}
-
 // LCOV files can have absolute paths, so the project root must be the physical path, without symbolic links.
 priv fn absolute_root(project: str, rules: PathRules) -> str needs { std.sys.Fs } fails { CliError } {
-    project_root(resolved_text(try std.sys.Fs.resolve(project), project)?, ".", rules)
+    let dir = try { std.sys.Fs.resolve(project)? } catch { _ => fail CliError { message: "cannot resolve the project path $project" } }
+    project_root(dir, ".", rules)
 }
 
 pub fn bloodwork_command(project: str, lcov: str, dir: str) -> std.sys.Command {
-    let cmd = std.sys.command("bloodwork")
-    std.sys.arg(mut cmd, "--root")
-    std.sys.arg(mut cmd, project)
-    std.sys.arg(mut cmd, "--lcov")
-    std.sys.arg(mut cmd, lcov)
-    std.sys.arg(mut cmd, dir)
-    cmd
-}
-
-priv fn check_exit(status: std.sys.Exit) -> () fails { CliError } {
-    match status {
-        .Code { code: 0 } => (),
-        .Code { code } => fail CliError { message: "bloodwork failed with exit code $code" },
-        _ => fail CliError { message: "bloodwork was stopped before it ended" },
-    }
-}
-
-priv fn start_failure(e: std.sys.IoError) -> CliError {
-    CliError { message: match e.kind {
-        .NotFound => "bloodwork is not installed. Install it or use --lcov FILE",
-        _ => "cannot run bloodwork",
-    } }
+    std.sys.Command { args: ["--root", project.clone(), "--lcov", lcov.clone(), dir.clone()], ..std.sys.command("bloodwork") }
 }
 
 pub fn check_bloodwork(r: Result<std.sys.Output, std.sys.IoError>) -> () fails { CliError } {
-    match r {
-        .Ok(out) => check_exit(out.status)?,
-        .Err(e) => fail start_failure(e),
+    let message = match r {
+        .Ok(out) => match out.status {
+            .Code { code: 0 } => return,
+            .Code { code } => "bloodwork failed with exit code $code",
+            _ => "bloodwork was stopped before it ended",
+        },
+        .Err(e) if e.kind == .NotFound => "bloodwork is not installed. Install it or use --lcov FILE",
+        .Err(_) => "cannot run bloodwork",
     }
-}
-
-// Bloodwork output goes to stderr, so that stdout has only the report. A failed write does not stop the report.
-priv fn forward(r: Result<std.sys.Output, std.sys.IoError>) needs { std.sys.Stdio } {
-    if r is .Ok(out) {
-        let _ = try std.sys.Stdio.write_err_bytes(std.bytes.of_str("${out.stdout}${out.stderr}"))
-    }
-}
-
-priv fn measure(project: str, dir: str, lcov: str) -> () needs { std.sys.Stdio, std.sys.Process } fails { CliError } {
-    let r = try std.sys.Process.run_status(bloodwork_command(project, lcov, dir))
-    forward(r)
-    check_bloodwork(r)?
-}
-
-priv fn private_dir() -> str needs { std.sys.Env, std.sys.Process } {
-    std.path.join(std.sys.temp_dir(), "crap4blood-${std.sys.Process.pid()}")
-}
-
-priv fn create_private(path: str) -> () needs { std.sys.Fs } fails { CliError } {
-    try { std.sys.Fs.create_dir_mode(path, 448)? } catch { _ => fail CliError { message: "cannot create the temporary directory $path" } }
+    fail CliError { message }
 }
 
 priv fn remove_private(path: str) -> () needs { std.sys.Fs } fails { CliError } {
     try { std.sys.Fs.remove_tree(path)? } catch { _ => fail CliError { message: "cannot remove the temporary directory $path" } }
 }
 
+// Bloodwork output goes to stderr, so that stdout has only the report. A failed write does not stop the report.
 priv fn measured_hits(project: str, dir: str, root: str, rules: PathRules) -> Vec<Hit> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
-    let tmp = private_dir()
-    create_private(tmp)?
+    let tmp = std.path.join(std.sys.temp_dir(), "crap4blood-${std.sys.Process.pid()}")
+    try { std.sys.Fs.create_dir_mode(tmp, 448)? } catch { _ => fail CliError { message: "cannot create the temporary directory $tmp" } }
     defer remove_private(tmp)?
     let lcov = std.path.join(tmp, "coverage.info")
-    measure(project, dir, lcov)?
+    let r = try std.sys.Process.run_status(bloodwork_command(project, lcov, dir))
+    if r is .Ok(out) {
+        let _ = try std.sys.Stdio.write_err_bytes(std.bytes.of_str("${out.stdout}${out.stderr}"))
+    }
+    check_bloodwork(r)?
     if !path_exists(lcov)? {
         fail CliError { message: "bloodwork wrote no LCOV file" }
     }
     load_hits(lcov, root, rules)?
 }
 
-priv fn coverage_hits(lcov: Option<str>, project: str, dir: str, rules: PathRules) -> Vec<Hit> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
-    let root = absolute_root(project, rules)?
-    match lcov {
-        .Some(file) => load_hits(file, root, rules)?,
-        .None => measured_hits(project, dir, root, rules)?,
-    }
-}
-
 priv fn analyze_project(project: str, lcov: Option<str>, threshold: f64, format: Format) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
     let rules = path_rules(std.path.host_flavor())
     let dir = source_dir(read_text("$project/package.blood")?)
-    let hits = coverage_hits(lcov, project, dir, rules)?
-    report(project, dir, map_text(run_map(project, dir))?, hits, rules, threshold, format)?
+    let root = absolute_root(project, rules)?
+    let hits = match lcov {
+        .Some(file) => load_hits(file, root, rules)?,
+        .None => measured_hits(project, dir, root, rules)?,
+    }
+    let map = std.sys.Command { args: ["map", dir.clone(), "--outline", "--json"], cwd: project.clone(), ..std.sys.command("blood") }
+    report(project, dir, map_text(try std.sys.Process.run_status(map))?, hits, rules, threshold, format)?
 }
 
 pub fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
