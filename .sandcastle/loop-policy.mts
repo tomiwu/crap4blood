@@ -251,3 +251,88 @@ export function writeStatus(file: string, status: LoopStatus): void {
 
 export const modelOfLabel = (label: string) =>
   label.match(/\(([^)]+)\)/)?.[1] ?? label;
+
+// ---------- Reviewer selection ----------
+// Owner rule 2027-01-01 for crap4blood: Claude writes the code. The Cursor CLI with a Grok model
+// checks the style and reviews the code. Grok models are allowed only for this reviewer.
+export const DEFAULT_REVIEW_CURSOR_MODELS = "grok-5-high,grok-4.7-high,gpt-6-luna-medium";
+
+type Env = Record<string, string | undefined>;
+
+export const isDisallowedCursorModel = (m: string) =>
+  /composer|^grok-|cursor-grok|-fast$/.test(m);
+
+export function reviewAgent(env: Env = process.env): "claude" | "cursor" {
+  const value = env.REVIEW_AGENT ?? "claude";
+  if (value !== "claude" && value !== "cursor")
+    throw new Error(`REVIEW_AGENT must be claude or cursor, not: ${value}`);
+  return value;
+}
+
+export function cursorReviewCandidates(env: Env = process.env): string[] {
+  const agent = reviewAgent(env);
+  const models = [
+    ...new Set(
+      (env.REVIEW_CURSOR_MODELS ?? DEFAULT_REVIEW_CURSOR_MODELS)
+        .split(",")
+        .map((m) => m.trim())
+        .filter(Boolean),
+    ),
+  ];
+  const allowed = (m: string) =>
+    !isDisallowedCursorModel(m) ||
+    (agent === "cursor" &&
+      /^grok-[a-z0-9]/.test(m) &&
+      !/composer|fast/.test(m));
+  if (!models.length || !models.every(allowed))
+    throw new Error(
+      `REVIEW_CURSOR_MODELS must contain allowed ids (no Composer 2.5, no -fast; Grok only when REVIEW_AGENT=cursor): ${models.join(",")}`,
+    );
+  return models;
+}
+
+export function parseCursorModels(output: string): Set<string> {
+  const clean = output.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "");
+  const ids = new Set<string>();
+  for (const line of clean.split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s+-\s+\S/);
+    if (m) ids.add(m[1]);
+  }
+  return ids;
+}
+
+export function availableCursorModels(
+  candidates: string[],
+  available: Set<string>,
+): { models: string[]; skipped: string[] } {
+  const models = candidates.filter((m) => available.has(m));
+  const skipped = candidates.filter((m) => !available.has(m));
+  if (!models.length)
+    throw new Error(
+      `No model from REVIEW_CURSOR_MODELS is available in agent --list-models: ${candidates.join(",")}`,
+    );
+  return { models, skipped };
+}
+
+export function cached<T>(load: () => T): () => T {
+  let entry: { value: T } | undefined;
+  return () => {
+    entry ??= { value: load() };
+    return entry.value;
+  };
+}
+
+export async function runReviewModels<T>(
+  models: string[],
+  attempt: (model: string) => Promise<{ ok: true; value: T } | { ok: false; failure: string }>,
+  onFailure: (model: string, failure: string, next: string | undefined) => void,
+): Promise<{ ok: true; value: T } | { ok: false; failure: string }> {
+  let failure = "No review model is available.";
+  for (let i = 0; i < models.length; i++) {
+    const result = await attempt(models[i]);
+    if (result.ok) return result;
+    failure = result.failure;
+    onFailure(models[i], failure, models[i + 1]);
+  }
+  return { ok: false, failure };
+}

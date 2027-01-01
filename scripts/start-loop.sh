@@ -101,6 +101,16 @@ export CLAUDE_MODEL="${CLAUDE_MODEL:-claude-sonnet-5-5}"
 export REVIEW_MODEL="${REVIEW_MODEL:-claude-opus-5-5}"
 export CURSOR_MODELS="${CURSOR_MODELS:-gemini-4-hydrogen-medium,gpt-6-luna-medium,claude-haiku-5-5-medium,gemini-4-neon-medium,gpt-6.1-sol-medium,claude-sonnet-5-5-high,claude-opus-5-5-medium}"
 export CURSOR_REVIEW_MODEL="${CURSOR_REVIEW_MODEL:-gpt-6-luna-medium}"
+# Owner rule 2027-01-01: Claude writes the code. The Cursor CLI checks the style and reviews it.
+export REVIEW_AGENT="${REVIEW_AGENT:-cursor}"
+export REVIEW_CURSOR_MODELS="${REVIEW_CURSOR_MODELS:-grok-5-high,grok-4.7-high,gpt-6-luna-medium}"
+case "$REVIEW_AGENT" in
+  cursor)
+    [ -n "${CURSOR_API_KEY:-}" ] || { echo "REVIEW_AGENT=cursor needs CURSOR_API_KEY in .sandcastle/.env. Add the key and start the loop again." >&2; exit 1; }
+    ;;
+  claude) ;;
+  *) echo "REVIEW_AGENT must be claude or cursor" >&2; exit 1 ;;
+esac
 
 [ -x .sandcastle/node_modules/.bin/tsx ] || (cd .sandcastle && npm ci --no-audit --no-fund)
 
