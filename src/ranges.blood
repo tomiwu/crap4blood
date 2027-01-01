@@ -46,57 +46,16 @@ priv struct Scan {
 
 priv struct Found {
     name: str
-    start: u64
-    end: u64
     first: u64
     last: u64
 }
 
-priv struct NameAt {
-    name: str
-    next: u64
-}
-
-@derive(Copy)
-priv enum Step {
-    Body
-    Stop
-    Skip
-    Next
-}
-
-const QUOTE: u8 = 34
-const DOLLAR: u8 = 36
-const HASH: u8 = 35
-const APOS: u8 = 39
-const BSLASH: u8 = 92
-const UNDERSCORE: u8 = 95
-const OPEN_BRACE: u8 = 123
-
-const BOM: str = "\u{FEFF}"
-const NEWLINE: u8 = 10
-
 priv fn without_bom(text: str) -> str {
-    if text.starts_with(BOM) { text[BOM.len()..text.len()].clone() } else { text.clone() }
+    text.strip_prefix("\u{FEFF}") ?? text.clone()
 }
 
 priv fn byte_at(src: str, i: u64) -> u8 {
     if i < src.len() { src.byte(i) } else { 0 }
-}
-
-priv fn has_text_at(src: str, i: u64, text: str) -> bool {
-    if i + text.len() > src.len() {
-        return false
-    }
-    loop (k: u64 = 0) {
-        if k >= text.len() {
-            break true
-        }
-        if src.byte(i + k) != text.byte(k) {
-            break false
-        }
-        continue(k + 1)
-    }
 }
 
 priv fn in_range(c: u8, lo: u8, hi: u8) -> bool {
@@ -104,42 +63,34 @@ priv fn in_range(c: u8, lo: u8, hi: u8) -> bool {
 }
 
 priv fn is_alpha(c: u8) -> bool {
-    in_range(c, 65, 90) || in_range(c, 97, 122) || c == UNDERSCORE || c >= 128
+    std.text.is_ascii_alpha(c) || c == '_' || c >= 128
 }
 
 // The `#` belongs to raw names such as `r#test`.
 priv fn is_word(c: u8) -> bool {
-    is_alpha(c) || in_range(c, 48, 57) || c == HASH
+    is_alpha(c) || std.text.is_ascii_digit(c) || c == '#'
 }
 
 priv fn is_space(c: u8) -> bool {
-    c == 32 || in_range(c, 9, 13)
+    c == ' ' || in_range(c, 9, 13)
 }
 
 priv fn count_lines(src: str, from: u64, to: u64) -> u64 {
-    [i for i in from..to if src.byte(i) == NEWLINE].len()
+    [i for i in from..to if src.byte(i) == '\n'].len()
 }
 
-priv fn line_number(src: str, index: u64) -> u64 {
-    1 + count_lines(src, 0, index)
+priv fn unterminated(src: str, from: u64) -> RangeError {
+    RangeError.Unterminated { line: 1 + count_lines(src, 0, from) }
 }
 
 priv fn find_text(src: str, needle: str, from: u64) -> u64 fails { RangeError } {
-    try { src.find_from(needle, from)? } catch { _ => fail RangeError.Unterminated { line: line_number(src, from) } }
-}
-
-priv fn line_end(src: str, i: u64) -> u64 {
-    src.find_from("\n", i) ?? src.len()
-}
-
-priv fn escape_step(src: str, j: u64) -> u64 {
-    if byte_at(src, j) == BSLASH { j + 2 } else { j + 1 }
+    src.find_from(needle, from) ?? fail unterminated(src, from)
 }
 
 priv fn interpolation_end(src: str, from: u64) -> u64 fails { RangeError } {
     loop (j: u64 = from, depth: i64 = 0) {
         if j >= src.len() {
-            fail RangeError.Unterminated { line: line_number(src, from) }
+            fail unterminated(src, from)
         }
         let next = scan(src, j)?.end
         let d = depth + brace_delta(src[j..next])
@@ -150,84 +101,62 @@ priv fn interpolation_end(src: str, from: u64) -> u64 fails { RangeError } {
     }
 }
 
-priv fn dollar_then(src: str, j: u64, c: u8) -> bool {
-    byte_at(src, j) == DOLLAR && byte_at(src, j + 1) == c
-}
-
-priv fn interpolated_part_end(src: str, j: u64) -> u64 fails { RangeError } {
-    if dollar_then(src, j, OPEN_BRACE) {
+priv fn string_part_end(src: str, j: u64, interpolated: bool) -> u64 fails { RangeError } {
+    if interpolated && src.matches_at(j, "$${") {
         return interpolation_end(src, j + 2)?
     }
-    if dollar_then(src, j, DOLLAR) { j + 2 } else { escape_step(src, j) }
-}
-
-priv fn find_close(src: str, from: u64, close: str, interpolated: bool) -> u64 fails { RangeError } {
-    loop (j: u64 = from) {
-        if j >= src.len() {
-            fail RangeError.Unterminated { line: line_number(src, from) }
-        }
-        if has_text_at(src, j, close) {
-            break j + close.len()
-        }
-        continue(if interpolated { interpolated_part_end(src, j)? } else { escape_step(src, j) })
-    }
+    if src.byte(j) == '\\' || src.matches_at(j, "$$$$") { j + 2 } else { j + 1 }
 }
 
 priv fn string_end(src: str, i: u64, interpolated: bool) -> u64 fails { RangeError } {
-    let quote = if has_text_at(src, i, "\"\"\"") { "\"\"\"" } else { "\"" }
-    find_close(src, i + quote.len(), quote, interpolated)?
+    let quote = if src.matches_at(i, "\"\"\"") { "\"\"\"" } else { "\"" }
+    loop (j: u64 = i + quote.len()) {
+        if j >= src.len() {
+            fail unterminated(src, i)
+        }
+        if src.matches_at(j, quote) {
+            break j + quote.len()
+        }
+        continue(string_part_end(src, j, interpolated)?)
+    }
 }
 
 priv fn char_end(src: str, i: u64) -> u64 fails { RangeError } {
-    find_text(src, "'", if byte_at(src, i + 1) == BSLASH { i + 3 } else { i + 1 })? + 1
-}
-
-priv fn run_end(src: str, from: u64, in_run: u8 -> bool) -> u64 {
-    loop (j: u64 = from) {
-        if !in_run(byte_at(src, j)) {
-            break j
-        }
-        continue(j + 1)
-    }
+    find_text(src, "'", if byte_at(src, i + 1) == '\\' { i + 3 } else { i + 1 })? + 1
 }
 
 priv fn raw_end(src: str, i: u64) -> Option<u64> fails { RangeError } {
-    let hashes = run_end(src, i + 1) { c => c == HASH } - (i + 1)
-    if byte_at(src, i + 1 + hashes) != QUOTE {
+    let quote = src.skip_bytes(i + 1) { c => c == '#' }
+    if byte_at(src, quote) != '"' {
         return .None
     }
-    let close = "\"${std.text.join(Vec.filled(hashes, "#"), "")}"
-    .Some(find_text(src, close, i + 2 + hashes)? + close.len())
-}
-
-priv fn prefixed_end(src: str, i: u64) -> Option<u64> fails { RangeError } {
-    if byte_at(src, i) == 98 && byte_at(src, i + 1) == QUOTE {
-        return .Some(string_end(src, i + 1, false)?)
-    }
-    if byte_at(src, i) == 114 { raw_end(src, i)? } else { .None }
+    let close = "\"${"#".repeat(quote - i - 1)}"
+    .Some(find_text(src, close, quote + 1)? + close.len())
 }
 
 priv fn literal_end(src: str, i: u64) -> Option<u64> fails { RangeError } {
-    if byte_at(src, i) == QUOTE {
-        return .Some(string_end(src, i, true)?)
+    if src.matches_at(i, "b\"") {
+        return .Some(string_end(src, i + 1, false)?)
     }
-    if byte_at(src, i) == APOS {
-        return .Some(char_end(src, i)?)
+    match src.byte(i) {
+        '"' => .Some(string_end(src, i, true)?),
+        '\'' => .Some(char_end(src, i)?),
+        'r' => raw_end(src, i)?,
+        _ => .None,
     }
-    prefixed_end(src, i)?
 }
 
 priv fn scan(src: str, i: u64) -> Scan fails { RangeError } {
-    if is_space(byte_at(src, i)) {
+    if is_space(src.byte(i)) {
         return Scan { end: i + 1, text: .None }
     }
-    if has_text_at(src, i, "//") {
-        return Scan { end: line_end(src, i), text: .None }
+    if src.matches_at(i, "//") {
+        return Scan { end: src.find_from("\n", i) ?? src.len(), text: .None }
     }
     if literal_end(src, i)? is .Some(end) {
         return Scan { end, text: .Some("<literal>") }
     }
-    let end = if is_word(byte_at(src, i)) { run_end(src, i, is_word) } else { i + 1 }
+    let end = if is_word(src.byte(i)) { src.skip_bytes(i, is_word) } else { i + 1 }
     Scan { end, text: .Some(src[i..end].clone()) }
 }
 
@@ -245,24 +174,20 @@ pub fn tokenize(text: str) -> Vec<Token> fails { RangeError } {
     }
 }
 
+priv fn text_at(tokens: Vec<Token>, i: u64) -> str {
+    if i < tokens.len() { tokens[i].text.clone() } else { "" }
+}
+
 priv fn is_name_token(tokens: Vec<Token>, i: u64) -> bool {
-    i < tokens.len() && is_alpha(byte_at(tokens[i].text, 0))
+    is_alpha(byte_at(text_at(tokens, i), 0))
 }
 
-// `blood map` names `r#loop` as `loop`.
-priv fn without_raw_identifier_prefix(text: str) -> str {
-    if text.starts_with("r#") { text[2..text.len()].clone() } else { text.clone() }
-}
-
-priv fn read_name(tokens: Vec<Token>, i: u64) -> Option<NameAt> {
-    if !is_name_token(tokens, i) {
-        return .None
-    }
-    loop (j: u64 = i + 1, name: str = without_raw_identifier_prefix(tokens[i].text)) {
+priv fn name_end(tokens: Vec<Token>, i: u64) -> u64 {
+    loop (j: u64 = i + 1) {
         if j + 1 >= tokens.len() || tokens[j].text != "." {
-            break .Some(NameAt { name, next: j })
+            break j
         }
-        continue(j + 2, "${name}.${without_raw_identifier_prefix(tokens[j + 1].text)}")
+        continue(j + 2)
     }
 }
 
@@ -288,111 +213,89 @@ priv fn close_index(tokens: Vec<Token>, open: u64) -> u64 fails { RangeError } {
 }
 
 // A `fn` with a name starts the next declaration. A `fn` with `(` is a function type.
-priv fn ends_search(tokens: Vec<Token>, j: u64) -> bool {
-    let text = tokens[j].text
-    text == ";" || text == "}" || text == "=" || (text == "fn" && is_name_token(tokens, j + 1))
-}
-
-priv fn is_clause(text: str) -> bool {
-    text == "needs" || text == "fails" || text == "from" || text == "ensures"
+priv fn ends_signature(tokens: Vec<Token>, j: u64) -> bool {
+    tokens[j].text is "{" | "}" | ";" | "=" || (tokens[j].text == "fn" && is_name_token(tokens, j + 1))
 }
 
 // A `{` after `needs`, `fails`, `from` or `ensures` is part of the signature.
-priv fn token_step(tokens: Vec<Token>, j: u64) -> Step {
-    if tokens[j].text == "{" {
-        return if is_clause(tokens[j - 1].text) { .Skip } else { .Body }
+priv fn after_clause(tokens: Vec<Token>, j: u64, depth: i64) -> u64 fails { RangeError } {
+    if depth == 0 && tokens[j].text is "needs" | "fails" | "from" | "ensures" && text_at(tokens, j + 1) == "{" {
+        return close_index(tokens, j + 1)? + 1
     }
-    if ends_search(tokens, j) { .Stop } else { .Next }
+    j + 1
 }
 
-priv fn step_at(tokens: Vec<Token>, j: u64, depth: i64) -> Step {
-    if j >= tokens.len() { Step.Stop } else if depth == 0 { token_step(tokens, j) } else { Step.Next }
-}
-
-priv fn find_body(tokens: Vec<Token>, from: u64) -> Option<u64> fails { RangeError } {
+priv fn signature_end(tokens: Vec<Token>, from: u64) -> u64 fails { RangeError } {
     loop (j: u64 = from, depth: i64 = 0) {
-        match step_at(tokens, j, depth) {
-            .Body => break .Some(j),
-            .Stop => break .None,
-            .Skip => continue(close_index(tokens, j)? + 1, depth),
-            .Next => continue(j + 1, depth + paren_delta(tokens[j].text)),
+        if j >= tokens.len() || (depth == 0 && ends_signature(tokens, j)) {
+            break j
         }
+        continue(after_clause(tokens, j, depth)?, depth + paren_delta(tokens[j].text))
     }
+}
+
+// `blood map` names `r#loop` as `loop`.
+priv fn declared_name(tokens: Vec<Token>, from: u64, to: u64) -> str {
+    std.text.join([tokens[i].text.strip_prefix("r#") ?? tokens[i].text.clone() for i in from..to], "")
 }
 
 priv fn fn_found(tokens: Vec<Token>, i: u64) -> Option<Found> fails { RangeError } {
-    let .Some(n) = read_name(tokens, i + 1) else { return .None }
-    if n.next >= tokens.len() || (tokens[n.next].text != "(" && tokens[n.next].text != "<") {
+    let next = name_end(tokens, i + 1)
+    if tokens[i].text != "fn" || !is_name_token(tokens, i + 1) || !(text_at(tokens, next) is "(" | "<") {
         return .None
     }
-    let .Some(body) = find_body(tokens, n.next)? else { return .None }
-    let close = close_index(tokens, body)?
-    .Some(Found { name: n.name.clone(), start: tokens[i].line, end: tokens[close].line, first: i, last: close })
+    let body = signature_end(tokens, next)?
+    if text_at(tokens, body) != "{" {
+        return .None
+    }
+    .Some(Found { name: declared_name(tokens, i + 1, next), first: i, last: close_index(tokens, body)? })
 }
 
-// The index after the `impl` or `trait` block that starts at the word `i`. Its functions are not units: `blood map`
-// lists the block as one definition.
+// `blood map` lists an `impl` or `trait` block as one definition, so its functions are not units.
 priv fn block_after(tokens: Vec<Token>, i: u64) -> u64 fails { RangeError } {
-    loop (j: u64 = i + 1) {
-        if j >= tokens.len() {
-            break i + 1
-        }
+    for j in i + 1..tokens.len() {
         if tokens[j].text == "{" {
-            break close_index(tokens, j)? + 1
+            return close_index(tokens, j)? + 1
         }
-        continue(j + 1)
     }
-}
-
-priv fn read_token(tokens: Vec<Token>, i: u64) -> (Option<Found>, u64) fails { RangeError } {
-    if tokens[i].text == "impl" || tokens[i].text == "trait" {
-        return (.None, block_after(tokens, i)?)
-    }
-    (if tokens[i].text == "fn" { fn_found(tokens, i)? } else { .None }, i + 1)
-}
-
-priv fn is_nested_in(outer: Found, f: Found) -> bool {
-    f.first > outer.first && f.last < outer.last
+    i + 1
 }
 
 priv fn find_functions(tokens: Vec<Token>) -> Vec<Found> fails { RangeError } {
-    loop (i: u64 = 0, found: Vec<Found> = []) {
-        if i >= tokens.len() {
-            break found
+    let found: Vec<Found> = []
+    let i: u64 = 0
+    while i < tokens.len() {
+        if tokens[i].text is "impl" | "trait" {
+            i = block_after(tokens, i)?
+        } else {
+            if fn_found(tokens, i)? is .Some(f) {
+                found.push(f)
+            }
+            i += 1
         }
-        let (f, next) = read_token(tokens, i)?
-        if f is .Some(g) {
-            found.push(g)
-        }
-        continue(next, found)
     }
+    found
+}
+
+priv fn line_span(tokens: Vec<Token>, f: Found) -> Span {
+    Span { start: tokens[f.first].line, end: tokens[f.last].line }
 }
 
 pub fn find_ranges(tokens: Vec<Token>) -> Vec<FnRange> fails { RangeError } {
     let found = find_functions(tokens)?
     [FnRange {
         name: f.name.clone(),
-        start: f.start,
-        end: f.end,
-        inner: [Span { start: g.start, end: g.end } for g in found if is_nested_in(f, g)],
+        start: tokens[f.first].line,
+        end: tokens[f.last].line,
+        inner: [line_span(tokens, g) for g in found if g.first > f.first && g.last < f.last],
     } for f in found]
 }
 
-priv fn matches_name(name: str, r: FnRange) -> bool {
-    name == r.name || name.ends_with(".${r.name}")
-}
-
-priv fn dot_count(text: str) -> u64 {
-    text.split(".").len()
-}
-
-priv fn most_specific(found: Vec<FnRange>) -> Vec<FnRange> {
-    let best = found.fold(0u64) { acc, r => std.num.max(acc, dot_count(r.name)) }
-    found.filter { r => dot_count(r.name) == best }
-}
-
+// Each match is an ending of `name`, so the longest match is the most specific.
 pub fn find_range(name: str, ranges: Vec<FnRange>) -> FnRange fails { RangeError } {
-    let found = most_specific(ranges.filter { r => matches_name(name, r) })
+    let matches = ranges.filter { r => ".$name".ends_with(".${r.name}") }
+    let longest = matches.fold(0u64) { acc, r => std.num.max(acc, r.name.len()) }
+    let found = matches.filter { r => r.name.len() == longest }
     if found.is_empty() {
         fail RangeError.NotFound { name: name.clone() }
     }
@@ -406,17 +309,16 @@ priv fn owns_line(r: FnRange, line: u64) -> bool {
     line >= r.start && line <= r.end && !r.inner.any { s => line >= s.start && line <= s.end }
 }
 
-priv fn merge_hits(hits: Vec<Hit>, file: str, r: FnRange) -> Map<u64, u64> {
-    let lines: Map<u64, u64> = Map.new()
-    for h in (hits.filter { h => h.file == file && owns_line(r, h.line) }) {
-        lines.insert(h.line, (lines.lookup(h.line) ?? 0) + h.hits)
-    }
-    lines
-}
-
 pub fn function_cov(hits: Vec<Hit>, file: str, r: FnRange) -> Cov {
-    let lines = merge_hits(hits, file, r)
-    Cov { covered: lines.keys_view().to_vec().count { line => (lines.lookup(line) ?? 0) > 0 }, measured: lines.len() }
+    let measured: Set<u64> = Set.new()
+    let covered: Set<u64> = Set.new()
+    for h in (hits.filter { h => h.file == file && owns_line(r, h.line) }) {
+        measured.insert(h.line)
+        if h.hits > 0 {
+            covered.insert(h.line)
+        }
+    }
+    Cov { covered: covered.len(), measured: measured.len() }
 }
 
 // Line coverage from 0 to 1. A function without measured lines has coverage 0.
