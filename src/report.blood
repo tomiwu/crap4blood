@@ -140,6 +140,8 @@ pub struct Summary {
     failed: u64
     average_crap: f64
     worst: Scored
+    @std.Json(omit_empty)
+    removed: Option<u64> = .None
 }
 
 @derive(std.Json)
@@ -157,23 +159,23 @@ pub fn summarize(rows: Vec<Scored>, threshold: f64) -> Summary requires !rows.is
 }
 
 pub fn summary_lines(s: Summary, file: str, name: str) -> Vec<str> {
-    [
+    let lines: Vec<str> = [
         "functions: ${s.functions}",
         "passed: ${s.passed}",
         "failed: ${s.failed}",
         "average CRAP: ${fixed(s.average_crap, 100, 2)}",
         "worst: $file:${s.worst.start} $name CRAP ${fixed(s.worst.crap, 100, 2)}",
     ]
+    if s.removed is .Some(n) { lines.push("removed: $n") }
+    lines
 }
 
-pub fn render_summary(rows: Vec<Scored>, threshold: f64) -> str {
-    let s = summarize(rows, threshold)
-    "${std.text.join(summary_lines(s, s.worst.file, s.worst.name), "\n")}\n${result_line(rows, threshold)}"
-}
-
-pub fn render_json_summary(rows: Vec<Scored>, threshold: f64) -> str {
-    let summary = summarize(rows, threshold)
-    "${std.json.encode(JsonSummary { threshold, passed: summary.failed == 0, summary })}\n"
+pub fn render_summary(move summary: Summary, threshold: f64, format: SummaryFormat, result: str) -> str {
+    match format {
+        .Table => "${std.text.join(summary_lines(summary, summary.worst.file, summary.worst.name), "\n")}\n$result",
+        .Json => "${std.json.encode(JsonSummary { threshold, passed: summary.failed == 0, summary })}\n",
+        .Markdown => render_markdown_summary(summary, result),
+    }
 }
 
 priv fn render_full(rows: Vec<Scored>, threshold: f64, format: Format, display: Display) -> str {
@@ -189,8 +191,6 @@ priv fn render_full(rows: Vec<Scored>, threshold: f64, format: Format, display: 
 pub fn render(rows: Vec<Scored>, threshold: f64, view: View) -> str {
     match view {
         .Full(format, display) => render_full(rows, threshold, format, display),
-        .Summary(.Table) => render_summary(rows, threshold),
-        .Summary(.Json) => render_json_summary(rows, threshold),
-        .Summary(.Markdown) => render_markdown_summary(rows, threshold),
+        .Summary(format) => render_summary(summarize(rows, threshold), threshold, format, result_line(rows, threshold)),
     }
 }

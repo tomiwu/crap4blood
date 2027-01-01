@@ -6,10 +6,17 @@ pub struct CliError {
 }
 
 @derive(Eq, Show)
+pub enum Mode {
+    Report(View)
+    Compare(View, str)
+    WriteBaseline(str)
+}
+
+@derive(Eq, Show)
 pub enum Cli {
     Help
     Version
-    Run { project: str, lcov: Option<str>, threshold: f64, view: View, exclusions: Exclusions }
+    Run { project: str, lcov: Option<str>, threshold: f64, mode: Mode, exclusions: Exclusions }
 }
 
 pub fn version_text() -> str {
@@ -17,7 +24,7 @@ pub fn version_text() -> str {
 }
 
 pub fn usage_text() -> str {
-    "usage: crap4blood [PROJECT] [--lcov FILE] [--threshold N] [--format FORMAT] [--json] [--summary] [--top N] [--failed] [--sort KEY] [--exclude GLOB] [--exclude-fn PATTERN]\n       crap4blood --help\n       crap4blood --version\n"
+    "usage: crap4blood [PROJECT] [--lcov FILE] [--threshold N] [--format FORMAT] [--json] [--summary] [--top N] [--failed] [--sort KEY] [--exclude GLOB] [--exclude-fn PATTERN] [--baseline FILE] [--write-baseline FILE]\n       crap4blood --help\n       crap4blood --version\n"
 }
 
 priv fn usage_error(message: str) -> CliError {
@@ -78,6 +85,8 @@ priv struct RunOptions {
     summary: bool
     display: Option<Display>
     exclusions: Exclusions
+    baseline: Option<str>
+    write_baseline: Option<str>
 }
 
 priv fn selected_format(json: bool, format: Option<Format>) -> Format fails { CliError } {
@@ -105,6 +114,22 @@ priv fn selected_view(summary: bool, display: Option<Display>, format: Format) -
     }
 }
 
+priv fn has_output_option(options: RunOptions) -> bool {
+    options.json || options.summary || options.format.is_some() || options.display.is_some() || options.baseline.is_some()
+}
+
+priv fn selected_mode(options: RunOptions) -> Mode fails { CliError } {
+    if options.write_baseline is .Some(file) {
+        if has_output_option(options) { fail usage_error("--write-baseline can be used only with PROJECT, --lcov, --threshold, --exclude and --exclude-fn") }
+        return .WriteBaseline(file.clone())
+    }
+    let view = selected_view(options.summary, options.display, selected_format(options.json, options.format)?)?
+    match options.baseline {
+        .Some(file) => .Compare(view, file.clone()),
+        .None => .Report(view),
+    }
+}
+
 priv fn with_argument(move options: RunOptions, arg: str) -> RunOptions fails { CliError } {
     match arg {
         "--json" => RunOptions { json: true, ..options },
@@ -114,11 +139,25 @@ priv fn with_argument(move options: RunOptions, arg: str) -> RunOptions fails { 
     }
 }
 
+priv fn baseline_file(args: Vec<str>, i: u64) -> str fails { CliError } {
+    let file = option_value(args, i + 1, "${args[i]} needs a file")?
+    if file.is_empty() { fail usage_error("${args[i]} needs a file name that is not empty") }
+    file
+}
+
+priv fn with_baseline(move options: RunOptions, args: Vec<str>, i: u64) -> (u64, RunOptions) fails { CliError } {
+    match args[i] {
+        "--baseline" => (i + 2, RunOptions { baseline: .Some(baseline_file(args, i)?), ..options }),
+        "--write-baseline" => (i + 2, RunOptions { write_baseline: .Some(baseline_file(args, i)?), ..options }),
+        arg => (i + 1, with_argument(move options, arg)?),
+    }
+}
+
 priv fn with_exclusion(move options: RunOptions, args: Vec<str>, i: u64) -> (u64, RunOptions) fails { CliError } {
     match args[i] {
         "--exclude" => options.exclusions.globs.push(glob_value(option_value(args, i + 1, "--exclude needs a glob")?)?),
         "--exclude-fn" => options.exclusions.names.push(pattern_value(option_value(args, i + 1, "--exclude-fn needs a pattern")?)?),
-        arg => return (i + 1, with_argument(move options, arg)?),
+        _ => return with_baseline(move options, args, i)?,
     }
     (i + 2, options)
 }
@@ -142,11 +181,11 @@ priv fn with_option(move options: RunOptions, args: Vec<str>, i: u64) -> (u64, R
 }
 
 priv fn parse_run(args: Vec<str>) -> Cli fails { CliError } {
-    loop (i: u64 = 0, options = RunOptions { project: .None, lcov: .None, threshold: default_threshold(), format: .None, json: false, summary: false, display: .None, exclusions: Exclusions {} }) {
+    loop (i: u64 = 0, options = RunOptions { project: .None, lcov: .None, threshold: default_threshold(), format: .None, json: false, summary: false, display: .None, exclusions: Exclusions {}, baseline: .None, write_baseline: .None }) {
         if i >= args.len() {
-            let RunOptions { project, lcov, threshold, format, json, summary, display, exclusions } = options
-            let view = selected_view(summary, display, selected_format(json, format)?)?
-            return .Run { project: project ?? ".", lcov, threshold, view, exclusions }
+            let mode = selected_mode(options)?
+            let RunOptions { project, lcov, threshold, exclusions, .. } = options
+            return .Run { project: project ?? ".", lcov, threshold, mode, exclusions }
         }
         let (next, updated) = with_option(move options, args, i)?
         continue(next, updated)

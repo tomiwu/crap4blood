@@ -18,7 +18,9 @@ Blood project
 7. `src/score.blood` calculates the CRAP score.
 8. `src/report.blood` selects and sorts the displayed functions. It makes the table, the JSON report and the summary, and it selects the module for the other formats.
 9. `src/markdown.blood` makes the Markdown table and the Markdown summary. `src/github.blood` makes the GitHub annotations. `src/sarif.blood` makes the SARIF report.
-10. `src/main.blood` composes these steps, writes the report through `src/io.blood` and returns the exit code.
+10. `src/baseline.blood` reads and checks the file of `--baseline`. This occurs before the coverage is measured.
+11. `src/comparison.blood` compares the scores with the baseline, finds the regressions and makes the comparison reports. `--write-baseline` writes the JSON report of `src/report.blood` to a file through `src/io.blood`.
+12. `src/main.blood` composes these steps, writes the report through `src/io.blood` and returns the exit code.
 
 Only `src/io.blood` and `src/main.blood` have side effects. The other modules are pure.
 

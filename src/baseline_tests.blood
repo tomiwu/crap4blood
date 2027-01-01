@@ -1,0 +1,81 @@
+namespace crap4blood
+
+fn baseline_with(functions: str) -> str {
+    "{\"threshold\":6.0,\"passed\":false,\"functions\":[$functions]}"
+}
+
+fn function_json() -> str {
+    "{\"name\":\"p.f\",\"file\":\"src/a.blood\",\"start\":3,\"end\":5,\"cc\":4,\"coverage\":0.5,\"crap\":6.0}"
+}
+
+fn baseline_error(text: str) -> str {
+    let r = try parse_baseline(text)
+    if r is .Err(e) { e.reason.clone() } else { "" }
+}
+
+test "a baseline is the full JSON report with exact scores" {
+    let rows: Vec<Scored> = [row("src/a.blood", 3, "p.f", 7, 1.0 / 3.0), row("src/a\"b.blood", 9, "p.é\n", 5, 0.7), row("a", 1, "p.g", 1, 1.0)]
+    let read = parse_baseline(render_json(rows, 6.0, Display { sort: .Crap }))?
+    assert render_json(read, 6.0, Display {}) == render_json(rows, 6.0, Display {})
+    assert read[0].crap == rows[0].crap
+    assert parse_baseline(baseline_with(""))?.is_empty()
+}
+
+test "a baseline accepts a byte order mark, CRLF, integers and unknown fields" {
+    let text = "{\r\n\"new\":[1],\"threshold\":6,\"passed\":true,\r\n\"functions\":[${function_json().replace("\"cc\"", "\"x\":{},\"cc\"")}]}\r\n"
+    assert parse_baseline("\u{feff}$text")?[0].crap == 6.0
+}
+
+test "a baseline needs each top-level field with its type" {
+    let good = baseline_with(function_json())
+    assert baseline_error(good) == ""
+    for bad in ["\"threshold\":0", "\"threshold\":-1.0", "\"threshold\":1e999", "\"threshold\":\"6\"", "\"threshold\":null", "\"t\":6"] {
+        assert baseline_error(good.replace("\"threshold\":6.0", bad)).contains("threshold")
+    }
+    for bad in ["\"passed\":0", "\"passed\":null", "\"p\":false"] {
+        assert baseline_error(good.replace("\"passed\":false", bad)).contains("passed")
+    }
+    for bad in ["{\"threshold\":6.0,\"passed\":true}", "{\"threshold\":6.0,\"passed\":true,\"functions\":{}}", "{\"threshold\":6.0,\"passed\":true,\"summary\":{}}"] {
+        assert baseline_error(bad).contains("functions")
+    }
+    for bad in ["", "[]", "{", "$good x", good.replace("}]", "},]")] {
+        assert !baseline_error(bad).is_empty()
+    }
+}
+
+test "a baseline needs each function field with a valid value" {
+    let changes: Vec<(str, str, Vec<str>)> = [
+        ("name", "\"p.f\"", ["\"\"", "1", "null"]),
+        ("file", "\"src/a.blood\"", ["\"\"", "1", "null"]),
+        ("start", "3", ["-1", "1.5", "\"3\"", "null"]),
+        ("end", "5", ["2", "-1", "5.5", "null"]),
+        ("cc", "4", ["-1", "4.5", "null"]),
+        ("coverage", "0.5", ["-0.1", "1.1", "1e999", "null"]),
+        ("crap", "6.0", ["-1.0", "1e999", "\"6\"", "null"]),
+    ]
+    for (field, value, bads) in changes {
+        let text = baseline_with(function_json())
+        assert baseline_error(text.replace("\"$field\":$value", "\"other\":$value")).contains(field)
+        for bad in bads {
+            assert baseline_error(text.replace("\"$field\":$value", "\"$field\":$bad")).contains(field)
+        }
+    }
+    for edge in ["\"coverage\":0", "\"coverage\":1"] {
+        assert baseline_error(baseline_with(function_json().replace("\"coverage\":0.5", edge))) == ""
+    }
+}
+
+test "a comparison report is not a baseline" {
+    for value in ["{}", "null"] {
+        let text = baseline_with("").replace("]}", "],\"baseline\":$value}")
+        assert baseline_error(text) == "it is the output of --baseline. Use --write-baseline FILE to make a baseline"
+    }
+    let c = compare([row("a", 1, "p.f", 1, 1.0)], [], 6.0)
+    assert baseline_error(render_comparison(c, 6.0, .Full(.Json, Display {}))).contains("--write-baseline FILE")
+}
+
+test "a baseline names a function that it has twice" {
+    let other = function_json().replace("\"start\":3", "\"start\":4")
+    assert baseline_error(baseline_with("${function_json()},$other")) == "it has the function p.f in src/a.blood more than once"
+    assert baseline_error(baseline_with("${function_json()},${other.replace("src/a", "src/b")},${other.replace("p.f", "p.g")}")) == ""
+}

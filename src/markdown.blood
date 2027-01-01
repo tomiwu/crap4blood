@@ -17,8 +17,7 @@ pub fn render_markdown(rows: Vec<Scored>, threshold: f64, display: Display) -> s
     "$header$body\n${result_line(rows, threshold)}"
 }
 
-pub fn render_markdown_summary(rows: Vec<Scored>, threshold: f64) -> str {
-    let s = summarize(rows, threshold)
+pub fn render_markdown_summary(s: Summary, result: str) -> str {
     let items = summary_lines(s, markdown_text(s.worst.file), markdown_text(s.worst.name))
-    "- ${std.text.join(items, "\n- ")}\n\n${result_line(rows, threshold)}"
+    "- ${std.text.join(items, "\n- ")}\n\n$result"
 }

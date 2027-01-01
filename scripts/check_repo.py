@@ -67,7 +67,7 @@ def scan_blood(text):
 MAX_COMMENT_LINES = {
     "src/ranges.blood": 8, "src/score.blood": 2, "src/report.blood": 1, "src/lcov.blood": 4, "src/outline.blood": 2,
     "src/cli.blood": 0, "src/io.blood": 3, "src/main.blood": 0, "src/exclude.blood": 1, "src/markdown.blood": 0, "src/github.blood": 0,
-    "src/sarif.blood": 1,
+    "src/sarif.blood": 1, "src/baseline.blood": 0, "src/comparison.blood": 0,
 }
 MAX_PRODUCTION_COMMENT_LINES = 20
 REAL_HANDLER = re.compile(r"\bstd\.sys\.(?:Host|SystemFs)\b")

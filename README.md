@@ -33,7 +33,8 @@ bash scripts/install-bloodwork.sh "$HOME/.local/bin"
 ## Usage
 
 ```sh
-crap4blood [PROJECT] [--lcov FILE] [--threshold N] [--format FORMAT] [--json] [--summary] [--top N] [--failed] [--sort KEY] [--exclude GLOB] [--exclude-fn PATTERN]
+crap4blood [PROJECT] [--lcov FILE] [--threshold N] [--format FORMAT] [--json] [--summary] [--top N] [--failed] [--sort KEY] [--exclude GLOB] [--exclude-fn PATTERN] [--baseline FILE]
+crap4blood [PROJECT] --write-baseline FILE [--lcov FILE] [--threshold N] [--exclude GLOB] [--exclude-fn PATTERN]
 crap4blood --help
 crap4blood --version
 ```
@@ -50,6 +51,8 @@ crap4blood --version
 - `--top N` shows at most the first `N` functions. `N` is an integer from 1 to 18446744073709551615, with decimal digits only.
 - `--exclude GLOB` removes each source file whose path matches `GLOB`. You can repeat this option. See [Exclusions](#exclusions).
 - `--exclude-fn PATTERN` removes each function whose full name matches `PATTERN`. You can repeat this option.
+- `--write-baseline FILE` saves the scores of all analyzed functions in `FILE`. See [Baseline](#baseline).
+- `--baseline FILE` compares the scores with `FILE` and fails only on a regression.
 - Unknown options and extra arguments give exit code 2.
 - The command runs `blood map SRC --outline --json` in `PROJECT`. `SRC` is the `src` field of `package.blood`. Without this field, `SRC` is the package root. Test files, the standard library and nested packages are not analyzed.
 
@@ -237,15 +240,66 @@ FAIL 1/6 functions have CRAP >= 6.00
 
 In the JSON summary, `average_crap` is not rounded. `worst` has the same fields as a function in the full JSON output. The object has no top-level `functions` field.
 
+### Baseline
+
+Use a baseline when a project already has functions at or above the threshold. The command then fails only when a function at or above the threshold is new or has a higher score than in the baseline.
+
+```sh
+crap4blood . --lcov coverage.info --write-baseline crap-baseline.json
+crap4blood . --lcov coverage.info --baseline crap-baseline.json
+```
+
+`--write-baseline FILE`:
+
+- It writes the same bytes as `--json`, writes nothing to stdout and returns 0, also when functions are at or above the threshold.
+- It replaces an existing `FILE`, but only after the analysis succeeds. It does not create directories.
+- It does not replace `package.blood`, the `--lcov` file or an analyzed source file. This gives exit code 2.
+- You can use it only with `PROJECT`, `--lcov`, `--threshold`, `--exclude` and `--exclude-fn`.
+
+`--baseline FILE`:
+
+- `FILE` is a full JSON report in UTF-8 from `--write-baseline`. A JSON report from `--json` without display options is also valid. A JSON summary and a JSON report from `--baseline` are not valid.
+- The command finds a function by its file and its name. Line numbers do not change the result. A renamed or moved function is one removed function and one new function. If the same file and name occur twice, the exit code is 2.
+- The current threshold applies, not the threshold in `FILE`. The command compares exact scores, without rounding.
+- `--exclude` and `--exclude-fn` also apply to the functions in `FILE`.
+
+A relative `FILE` is relative to the current directory.
+
+| Status | Meaning |
+|---|---|
+| `REGRESSION` | The score is at or above the threshold, and the function is new or its score is higher than in the baseline. |
+| `NEW` | The function is not in the baseline and is not a regression. |
+| `CHANGED` | The score is different from the baseline and is not a regression. |
+| `UNCHANGED` | The score is the same. Reports do not show these functions. |
+| `REMOVED` | The function is only in the baseline. It does not change the exit code. |
+
+```text
+REGRESSION src/main.blood:15 sample.untested 19.50 -> 20.00
+REGRESSION src/main.blood:48 sample.added none -> 12.00
+CHANGED src/main.blood:44 sample.main 3.00 -> 2.00
+NEW src/main.blood:3 sample.identity none -> 1.00
+REMOVED src/main.blood sample.gone
+FAIL 2 regressions
+```
+
+The last line is `PASS 0 regressions` when there is no regression. The other formats show the same comparison:
+
+- `markdown` has the columns `FILE`, `LINE`, `FUNCTION`, `BASELINE`, `CRAP` and `STATUS`.
+- `json` has the displayed functions in `functions` and one more field, `baseline`. This object has the counts `regressions`, `new`, `changed` and `unchanged` of all functions, the displayed `changes` and all `removed` functions. `passed` is `true` when there is no regression.
+- `github` and `sarif` have only the displayed regressions.
+- With `--summary`, `failed` is the number of regressions. The summary has one more line, `removed: R`, or the JSON field `removed`.
+
+The display options apply to the functions that are not `UNCHANGED`. `--failed` shows only regressions. The display options do not hide removed functions.
+
 ### Exit codes
 
 All output formats and all summaries give the same exit code for the same input.
 
 | Exit code | Meaning |
 |---|---|
-| 0 | Every analyzed function that is not excluded has a score below the threshold (default 6). |
-| 1 | One or more of these functions have a score at or above the threshold, also when a display option hides them. |
-| 2 | Invalid input, an unknown format, an invalid or missing option value, a conflict of options or a tool error, for example malformed LCOV or JSON, no function found, or every function excluded. |
+| 0 | Every analyzed function that is not excluded has a score below the threshold (default 6). With `--baseline`: no regression. With `--write-baseline`: the file is written. |
+| 1 | One or more of these functions have a score at or above the threshold, also when a display option hides them. With `--baseline`: one or more regressions. |
+| 2 | Invalid input, an unknown format, an invalid or missing option value, a conflict of options or a tool error, for example malformed LCOV or JSON, an invalid baseline, no function found, or every function excluded. |
 
 A function without coverage data has coverage 0. If the source range of a function cannot be found, the command stops with exit code 2.
 
