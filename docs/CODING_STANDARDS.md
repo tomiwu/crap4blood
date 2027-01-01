@@ -1,6 +1,6 @@
 # crap4blood coding standards
 
-Scope: all Blood code in this repository. Use Blood 0.0.25 and the standard `package.blood` manifest.
+Scope: all Blood code in this repository. Use Blood 0.0.30 and the standard `package.blood` manifest.
 
 ## 1. Design
 

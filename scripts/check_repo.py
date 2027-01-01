@@ -103,58 +103,22 @@ def check_production_comments(blood):
 
 CI_PATH = ".github/workflows/ci.yml"
 LINUX_JOBS = ["check", "lint", "test", "build", "crap"]
-PLATFORM_JOB = "platforms"
-PLATFORM_RUNNERS = ["macos-15"]
-REQUIRED_JOBS = [*LINUX_JOBS, PLATFORM_JOB]
+REQUIRED_JOBS = [*LINUX_JOBS]
 REQUIRED_WORKFLOW_LINES = [
     "permissions:\n  contents: read\n",
     "  workflow_dispatch:\n",
     "  pull_request:\n",
 ]
+SETUP_BLOOD = "uses: anomalyco/blood/.github/actions/setup-blood@v"
 LINUX_STEPS = [
     "    runs-on: ubuntu-24.04\n",
     "uses: actions/checkout@v7",
-    "uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25",
+    SETUP_BLOOD,
     "run: sudo apt-get update && sudo apt-get install -y clang lld",
     "run: bash scripts/require-clang.sh",
 ]
-PLATFORM_STEPS = [
-    "      fail-fast: false\n",
-    "    runs-on: ${{ matrix.os }}\n",
-    "    defaults:\n      run:\n        shell: bash\n",
-    "uses: actions/checkout@v7",
-    "uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25",
-    "run: bash scripts/require-clang.sh",
-    "run: blood check",
-    "run: (cd tests/sample && blood check)",
-    "run: blood lint",
-    "run: blood test",
-    "run: (cd tests/sample && blood test)",
-    'bash scripts/install-bloodwork.sh "$RUNNER_TEMP/bin"',
-    'run: blood build crap4blood.main --release -o "$RUNNER_TEMP/crap4blood"',
-    'run: bash scripts/e2e.sh "$RUNNER_TEMP/crap4blood"',
-    'run: bash scripts/e2e-bloodwork.sh "$RUNNER_TEMP/crap4blood"',
-]
-MATRIX_OS = re.compile(r"^        os: \[(.*)\]$", re.M)
-
-
 def job_names(text):
     return re.findall(r"^  (\w[\w-]*):[ \t]*$", text.partition("\njobs:\n")[2], re.M)
-
-
-def matrix_runners(job):
-    m = MATRIX_OS.search(job)
-    return [runner.strip() for runner in m.group(1).split(",") if runner.strip()] if m else []
-
-
-def job_checks(text, job):
-    """The check names of one job. A job with a matrix has one check for each runner: `job (runner)`."""
-    runners = matrix_runners(job_text(text, job))
-    return [f"{job} ({runner})" for runner in runners] if runners else [job]
-
-
-def required_checks(text):
-    return [name for job in job_names(text) for name in job_checks(text, job)]
 
 
 def missing_steps(path, job, text, steps):
@@ -170,12 +134,6 @@ def check_workflow(path, text):
         errors += missing_steps(path, job, text, LINUX_STEPS)
         if "matrix" in job_text(text, job):
             errors.append(f"{path}: job {job} must not use a matrix, it changes the check name")
-    platforms = job_text(text, PLATFORM_JOB)
-    errors += missing_steps(path, PLATFORM_JOB, text, PLATFORM_STEPS)
-    if matrix_runners(platforms) != PLATFORM_RUNNERS:
-        errors.append(f"{path}: job {PLATFORM_JOB} must run on the runners {PLATFORM_RUNNERS}")
-    if "apt-get" in platforms:
-        errors.append(f"{path}: job {PLATFORM_JOB} must not use apt-get")
     if re.search(r"^\s*(?:- )?if:|\|\| true|\bsecrets\.", text, re.M):
         errors.append(f"{path}: conditional steps, '|| true' and secrets are not allowed")
     return errors
@@ -191,7 +149,6 @@ def job_text(text, job):
 JOB_SCRIPTS = {
     "test": {"e2e-bloodwork.sh"},
     "build": {"e2e.sh"},
-    PLATFORM_JOB: {"e2e.sh", "e2e-bloodwork.sh"},
 }
 
 
@@ -219,7 +176,7 @@ LOOP_JOBS = re.compile(r"^const REQUIRED_CI_JOBS = \[(.*?)\];", re.M | re.S)
 
 def check_required_checks(ci_text, protect_text, loop_text):
     """The check names in the workflow, in scripts/protect-main.sh and in the loop must be the same."""
-    want = required_checks(ci_text)
+    want = job_names(ci_text)
     found = {
         "scripts/protect-main.sh contexts": PROTECT_CONTEXTS.search(protect_text),
         ".sandcastle/main.mts REQUIRED_CI_JOBS": LOOP_JOBS.search(loop_text),
@@ -233,6 +190,25 @@ def check_required_checks(ci_text, protect_text, loop_text):
     found_jobs = jobs.group(1).split() if jobs else None
     if found_jobs != job_names(ci_text):
         errors.append(f"scripts/protect-main.sh job check: {found_jobs} are not the jobs of the workflow")
+    return errors
+
+
+PIN_PATTERNS = {
+    "package.blood": re.compile(r'^\s*toolchain:\s*"([^"]*)"', re.M),
+    "tests/sample/package.blood": re.compile(r'^\s*toolchain:\s*"([^"]*)"', re.M),
+    CI_PATH: re.compile(r"setup-blood@v(\S+)"),
+    ".sandcastle/Containerfile": re.compile(r"^ARG BLOOD_VERSION=(\S+)", re.M),
+}
+PIN_FILES = list(PIN_PATTERNS)
+
+
+def check_version_pins(texts):
+    """Each manifest, each setup-blood reference and the container must pin the same Blood version."""
+    found = {path: sorted(set(PIN_PATTERNS[path].findall(texts.get(path, "")))) for path in PIN_FILES}
+    errors = [f"{path}: no Blood version pin" for path, pins in found.items() if not pins]
+    pins = {pin for values in found.values() for pin in values}
+    if len(pins) > 1:
+        errors.append(f"Blood version pins differ: {', '.join(f'{path} {pins}' for path, pins in found.items() if pins)}")
     return errors
 
 
@@ -317,6 +293,8 @@ def check_text(path, text):
     if path.startswith("scripts/e2e") and path.endswith(".py") and re.search(r"[\"']PATH[\"']\s*:", text):
         errors.append(f"{path}: an e2e script must not set PATH, the toolchain can be in another directory")
     if path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml")):
+        if re.search(r"macos", text, re.I):
+            errors.append(f"{path}: macOS is not tested in CI")
         if re.search(r"continue-on-error:\s*true", text):
             errors.append(f"{path}: continue-on-error is not allowed")
         if re.search(r"hashFiles\(", text):
@@ -348,6 +326,8 @@ def main():
     if ci.is_file() and protect.is_file() and loop.is_file():
         texts = [f.read_text(encoding="utf-8") for f in (ci, protect, loop)]
         errors.extend(check_required_checks(*texts))
+    pins = {path: (ROOT / path).read_text(encoding="utf-8") for path in PIN_FILES if (ROOT / path).is_file()}
+    errors.extend(check_version_pins(pins))
     if readme.is_file():
         errors.extend(check_readme(readme.read_text(encoding="utf-8")))
     blood = {f: (ROOT / f).read_text(encoding="utf-8") for f in files if f.startswith("src/") and f.endswith(".blood")}

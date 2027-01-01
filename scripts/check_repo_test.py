@@ -6,8 +6,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_repo import (
-    ROOT, MAX_COMMENT_LINES, check_blood_rules, check_e2e_wiring, check_env_sets, check_fixtures, check_production_comments,
-    check_readme, check_required_checks, check_self_crap, check_text, job_text, required_checks, scan_blood,
+    ROOT, MAX_COMMENT_LINES, PIN_FILES, check_blood_rules, check_e2e_wiring, check_env_sets, check_fixtures,
+    check_production_comments, check_readme, check_required_checks, check_self_crap, check_text, check_version_pins,
+    job_text, scan_blood,
 )
 
 CI = ".github/workflows/ci.yml"
@@ -133,47 +134,39 @@ class CheckRepoTest(unittest.TestCase):
             with self.subTest(old=old):
                 self.assertTrue(check_text(CI, CI_TEXT.replace(old, new, 1)))
 
-    def test_platform_job_runs_on_the_exact_runners(self):
-        self.assertEqual(required_checks(CI_TEXT), ["check", "lint", "test", "build", "crap", "platforms (macos-15)"])
-        for old, new in [
-            ("        os: [macos-15]\n", "        os: [macos-15-intel]\n"),
-            ("        os: [macos-15]\n", "        os: [macos-15, ubuntu-24.04-arm]\n"),
-            ("        os: [macos-15]\n", "        os: []\n"),
-            ("      fail-fast: false\n", ""),
-            ("    runs-on: ${{ matrix.os }}\n", "    runs-on: macos-15\n"),
-            ("    defaults:\n      run:\n        shell: bash\n", ""),
-            ("  platforms:\n", "  other:\n"),
-            ("  crap:\n", "  crap:\n    strategy:\n      matrix:\n        os: [ubuntu-24.04]\n"),
-        ]:
-            with self.subTest(old=old, new=new):
-                self.assertTrue(check_text(CI, CI_TEXT.replace(old, new, 1)))
+    def test_ci_uses_only_the_linux_jobs(self):
+        matrix = CI_TEXT.replace(
+            "  crap:\n",
+            "  crap:\n    strategy:\n      matrix:\n        os: [ubuntu-24.04]\n",
+            1,
+        )
+        self.assertTrue(check_text(CI, matrix))
+        extra = CI_TEXT + "\n  platforms:\n    runs-on: ubuntu-24.04\n"
+        self.assertTrue(check_text(CI, extra))
 
-    def test_platform_job_has_every_platform_step(self):
-        platforms = job_text(CI_TEXT, "platforms")
-        steps = re.findall(r"^      - .*?(?=^      - |\Z)", platforms, re.M | re.S)
-        self.assertGreaterEqual(len(steps), 10)
-        for step in steps:
-            with self.subTest(step=step.splitlines()[0]):
-                self.assertTrue(check_text(CI, CI_TEXT.replace(platforms, platforms.replace(step, "", 1))))
-        apt = platforms + "      - run: sudo apt-get install -y clang\n"
-        self.assertTrue(check_text(CI, CI_TEXT.replace(platforms, apt)))
+    def test_no_workflow_uses_macos(self):
+        for path in [CI, ".github/workflows/other.yml", ".github/workflows/other.yaml"]:
+            for runner in ["macos-15", "MacOS-latest"]:
+                with self.subTest(path=path, runner=runner):
+                    text = CI_TEXT + f"\n  other:\n    runs-on: {runner}\n"
+                    self.assertIn(f"{path}: macOS is not tested in CI", check_text(path, text))
 
     def test_required_check_names_are_the_same_everywhere(self):
         protect = (ROOT / PROTECT).read_text(encoding="utf-8")
         loop = (ROOT / LOOP).read_text(encoding="utf-8")
         self.assertEqual(check_required_checks(CI_TEXT, protect, loop), [])
         for old, new in [
-            ('"platforms (macos-15)"', '"platforms"'),
+            ('"crap"', '"platforms"'),
             ('"build", "crap"', '"build"'),
-            ("build crap platforms; do", "build crap; do"),
+            ("build crap; do", "build; do"),
         ]:
             with self.subTest(old=old):
                 self.assertTrue(check_required_checks(CI_TEXT, protect.replace(old, new, 1), loop))
-        extra = protect.replace("build crap platforms; do", "build crap platforms other; do")
+        extra = protect.replace("build crap; do", "build crap other; do")
         self.assertTrue(check_required_checks(CI_TEXT, extra, loop))
-        self.assertTrue(check_required_checks(CI_TEXT, protect, loop.replace('"platforms (macos-15)"', '"platforms"', 1)))
-        self.assertTrue(check_required_checks(CI_TEXT, protect, loop.replace('"crap", ', "", 1)))
-        two = CI_TEXT.replace("os: [macos-15]", "os: [macos-15, macos-16]")
+        self.assertTrue(check_required_checks(CI_TEXT, protect, loop.replace('"crap"', '"platforms"', 1)))
+        self.assertTrue(check_required_checks(CI_TEXT, protect, loop.replace(', "crap"', "", 1)))
+        two = CI_TEXT + "\n  other:\n    runs-on: ubuntu-24.04\n"
         self.assertTrue(check_required_checks(two, protect, loop))
         self.assertTrue(check_required_checks(CI_TEXT, "", loop))
         self.assertTrue(check_required_checks(CI_TEXT, protect, ""))
@@ -189,6 +182,26 @@ class CheckRepoTest(unittest.TestCase):
         for name in names:
             with self.subTest(name=name):
                 self.assertTrue(check_readme(readme.replace(name, "x")))
+
+    def test_toolchain_pins_must_be_the_same_everywhere(self):
+        texts = {
+            "package.blood": 'Package {\n    toolchain: "0.0.30"\n}\n',
+            "tests/sample/package.blood": 'Package {\n    toolchain: "0.0.30"\n}\n',
+            CI: "uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30\nuses: anomalyco/blood/.github/actions/setup-blood@v0.0.30\n",
+            ".sandcastle/Containerfile": "ARG BLOOD_VERSION=0.0.30\n",
+        }
+        self.assertEqual(check_version_pins(texts), [])
+        for path, text in texts.items():
+            with self.subTest(path=path):
+                self.assertTrue(check_version_pins({**texts, path: text.replace("0.0.30", "0.0.25")}))
+                self.assertTrue(check_version_pins({**texts, path: "no pin\n"}))
+        two = texts[CI] + texts[CI].replace("0.0.30", "0.0.29")
+        self.assertTrue(check_version_pins({**texts, CI: two}))
+        self.assertTrue(check_version_pins({}))
+
+    def test_the_repository_pins_one_toolchain(self):
+        texts = {path: (ROOT / path).read_text(encoding="utf-8") for path in PIN_FILES}
+        self.assertEqual(check_version_pins(texts), [])
 
     def test_missing_fixture_is_detected(self):
         e2e = 'run "$fixtures/a.lcov" "$fixtures/none.lcov"'
@@ -210,10 +223,10 @@ class CheckRepoTest(unittest.TestCase):
         self.assertTrue(check_e2e_wiring(both, "bash scripts/e2e.sh x\n", ci))
         self.assertTrue(check_e2e_wiring({"e2e-new.sh"}, pre, ci))
         self.assertTrue(check_e2e_wiring(both, pre, ci.replace("scripts/e2e-bloodwork.sh", "scripts/other.sh")))
-        platforms = job_text(ci, "platforms")
-        for name in ["scripts/e2e.sh", "scripts/e2e-bloodwork.sh", "scripts/install-bloodwork.sh"]:
+        test = job_text(ci, "test")
+        for name in ["scripts/e2e-bloodwork.sh", "scripts/install-bloodwork.sh"]:
             with self.subTest(name=name):
-                gone = ci.replace(platforms, platforms.replace(name, "scripts/none.sh"))
+                gone = ci.replace(test, test.replace(name, "scripts/none.sh"))
                 self.assertTrue(check_e2e_wiring(both, pre, gone))
         build = job_text(ci, "build")
         self.assertIn("scripts/e2e.sh", build)

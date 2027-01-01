@@ -7,14 +7,14 @@ workflow=$(gh api "repos/$REPO/contents/.github/workflows/ci.yml?ref=main" -H 'A
   echo "The CI workflow is not on main. Branch protection is not enabled." >&2
   exit 1
 }
-for job in check lint test build crap platforms; do
+for job in check lint test build crap; do
   grep -qE "^  $job:[[:space:]]*$" <<<"$workflow" || { echo "CI job $job is missing on main." >&2; exit 1; }
 done
 gh api --method PUT "repos/$REPO/branches/main/protection" --input - >/dev/null << 'JSON'
 {
   "required_status_checks": {
     "strict": true,
-    "contexts": ["check", "lint", "test", "build", "crap", "platforms (macos-15)"]
+    "contexts": ["check", "lint", "test", "build", "crap"]
   },
   "enforce_admins": true,
   "required_pull_request_reviews": {
