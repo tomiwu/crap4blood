@@ -104,6 +104,15 @@ test "analyze scores a method by its declared type and name" {
     assert rows[1].coverage == 0.0
 }
 
+test "analyze takes each range from the source file of the function" {
+    let other = Source { file: "src/b.blood", text: "namespace p\n\n\npub fn f() -> u8 {\n    1\n}\n" }
+    let in_b = Def { name: "p.f", file: "src/b.blood", kind: "fn", cc: 1 }
+    let sources: Vec<Source> = [Source { file: "src/a.blood", text: "namespace p\n\npub fn f() -> u8 {\n    1\n}\n" }, other]
+    let rows = analyze([in_b, src_def("p.f", 1)], sources, [a_hit(4, 1)])?
+    assert [r.start for r in rows] == [4, 3]
+    assert [r.coverage for r in rows] == [0.0, 1.0]
+}
+
 fn threshold_fails(text: str) -> bool {
     let r = try parse_threshold(text)
     r.is_err()

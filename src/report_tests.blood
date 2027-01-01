@@ -50,6 +50,11 @@ test "the table aligns columns by byte length" {
     assert lines[2] == "ab.blood     1  p.long_f   1  100.0%  1.00"
 }
 
+test "the table without rows has the header and the summary" {
+    let rows: Vec<Scored> = []
+    assert render_table(rows, 6.0) == "FILE  LINE  FUNCTION  CC  COV  CRAP\nPASS 0 functions\n"
+}
+
 test "a failing row ends with FAIL" {
     let rows: Vec<Scored> = [row("a", 1, "p.f", 3, 0.0), row("a", 5, "p.g", 1, 1.0)]
     let text = render_table(rows, 6.0)
