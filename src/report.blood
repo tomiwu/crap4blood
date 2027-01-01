@@ -38,14 +38,17 @@ pub struct Display {
     top: Option<u64> = .None
 }
 
+priv fn default_order_key(r: Scored) -> (std.Reverse<f64>, str, u64, str) {
+    (std.Reverse.new(r.crap), r.file.clone(), r.start, r.name.clone())
+}
+
 pub fn sort_rows(rows: Vec<Scored>, key: SortKey) -> Vec<Scored> {
-    let default_order = rows.clone().sorted_by_key { r => (std.Reverse.new(r.crap), r.file.clone(), r.start, r.name.clone()) }
     match key {
-        .Crap => default_order,
-        .File => default_order.sorted_by_key { r => (r.file.clone(), r.start, r.name.clone()) },
-        .Coverage => default_order.sorted_by_key { r => r.coverage },
-        .Cc => default_order.sorted_by_key { r => std.Reverse.new(r.cc) },
-        .Name => default_order.sorted_by_key { r => (r.name.clone(), r.file.clone(), r.start) },
+        .Crap => rows.clone().sorted_by_key(default_order_key),
+        .File => rows.clone().sorted_by_key { r => (r.file.clone(), r.start, r.name.clone()) },
+        .Coverage => rows.clone().sorted_by_key { r => (r.coverage, default_order_key(r)) },
+        .Cc => rows.clone().sorted_by_key { r => (std.Reverse.new(r.cc), default_order_key(r)) },
+        .Name => rows.clone().sorted_by_key { r => (r.name.clone(), r.file.clone(), r.start) },
     }
 }
 
