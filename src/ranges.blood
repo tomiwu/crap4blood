@@ -76,7 +76,7 @@ priv fn is_space(c: u8) -> bool {
 }
 
 priv fn count_lines(src: str, from: u64, to: u64) -> u64 {
-    [i for i in from..to if src.byte(i) == '\n'].len()
+    [i for i in from..std.num.min(to, src.len()) if src.byte(i) == '\n'].len()
 }
 
 priv fn unterminated(src: str, from: u64) -> RangeError {
@@ -179,7 +179,7 @@ priv fn text_at(tokens: Vec<Token>, i: u64) -> str {
 }
 
 priv fn is_name_token(tokens: Vec<Token>, i: u64) -> bool {
-    is_alpha(byte_at(text_at(tokens, i), 0))
+    i < tokens.len() && is_alpha(byte_at(tokens[i].text, 0))
 }
 
 priv fn name_end(tokens: Vec<Token>, i: u64) -> u64 {
@@ -277,17 +277,16 @@ priv fn find_functions(tokens: Vec<Token>) -> Vec<Found> fails { RangeError } {
     found
 }
 
-priv fn line_span(tokens: Vec<Token>, f: Found) -> Span {
-    Span { start: tokens[f.first].line, end: tokens[f.last].line }
-}
-
 pub fn find_ranges(tokens: Vec<Token>) -> Vec<FnRange> fails { RangeError } {
     let found = find_functions(tokens)?
     [FnRange {
         name: f.name.clone(),
         start: tokens[f.first].line,
         end: tokens[f.last].line,
-        inner: [line_span(tokens, g) for g in found if g.first > f.first && g.last < f.last],
+        inner: [
+            Span { start: tokens[g.first].line, end: tokens[g.last].line }
+            for g in found if g.first > f.first && g.last < f.last
+        ],
     } for f in found]
 }
 
