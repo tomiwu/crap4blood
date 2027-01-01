@@ -74,8 +74,9 @@ const UNDERSCORE: u8 = 95
 const OPEN_BRACE: u8 = 123
 
 const BOM: str = "\u{FEFF}"
+const NEWLINE: u8 = 10
 
-pub fn without_bom(text: str) -> str {
+priv fn without_bom(text: str) -> str {
     if text.starts_with(BOM) { text[BOM.len()..text.len()].clone() } else { text.clone() }
 }
 
@@ -116,7 +117,7 @@ priv fn is_space(c: u8) -> bool {
 }
 
 priv fn count_lines(src: str, from: u64, to: u64) -> u64 {
-    src[from..to].clone().split("\n").len() - 1
+    [i for i in from..to if src.byte(i) == NEWLINE].len()
 }
 
 priv fn line_number(src: str, index: u64) -> u64 {
@@ -237,8 +238,8 @@ pub fn tokenize(text: str) -> Vec<Token> fails { RangeError } {
             break tokens
         }
         let s = scan(src, i)?
-        if s.text is .Some(text) {
-            tokens.push(Token { text, line })
+        if s.text is .Some(word) {
+            tokens.push(Token { text: word, line })
         }
         continue(s.end, line + count_lines(src, i, s.end), tokens)
     }

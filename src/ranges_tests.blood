@@ -316,3 +316,7 @@ test "a multibyte character after an escape or a quote does not stop the scan" {
 }
 "#) == [range("a", 1, 3)]
 }
+
+test "an unterminated character with a multibyte escape is an error" {
+    assert fails_to_scan("fn a() {\n    let c = '\\é\n}\n")
+}
