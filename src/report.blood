@@ -68,6 +68,12 @@ pub fn render_table(rows: Vec<Scored>, threshold: f64) -> str {
     "${std.text.join(lines, "")}${summary(sorted, threshold)}"
 }
 
+@derive(Copy, Eq, Show)
+pub enum Format {
+    Table
+    Json
+}
+
 @derive(std.Json)
 priv struct JsonReport {
     threshold: f64
@@ -79,4 +85,11 @@ pub fn render_json(rows: Vec<Scored>, threshold: f64) -> str {
     let functions = sort_rows(rows)
     let report = JsonReport { threshold, passed: count_failures(functions, threshold) == 0, functions }
     "${std.json.encode(report)}\n"
+}
+
+pub fn render(rows: Vec<Scored>, threshold: f64, format: Format) -> str {
+    match format {
+        .Table => render_table(rows, threshold),
+        .Json => render_json(rows, threshold),
+    }
 }

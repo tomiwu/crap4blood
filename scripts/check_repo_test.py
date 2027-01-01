@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_repo import ROOT, MAX_COMMENT_LINES, check_blood_rules, check_e2e_wiring, check_env_sets, check_fixtures, check_self_crap, check_text, job_text, scan_blood
+from check_repo import ROOT, MAX_COMMENT_LINES, check_blood_rules, check_production_comments, check_e2e_wiring, check_env_sets, check_fixtures, check_self_crap, check_text, job_text, scan_blood
 
 CI = ".github/workflows/ci.yml"
 CI_TEXT = (ROOT / CI).read_text(encoding="utf-8")
@@ -69,6 +69,7 @@ class CheckRepoTest(unittest.TestCase):
                 "src/lcov.blood": 2,
                 "src/outline.blood": 2,
                 "src/ranges.blood": 8,
+                "src/main.blood": 3,
             },
         )
         text = "// a\nlet x = 1 // b\n// c\n"
@@ -81,6 +82,13 @@ class CheckRepoTest(unittest.TestCase):
         self.assertTrue(check_blood_rules("src/ranges.blood", "// a\n" * 9))
         self.assertEqual(check_blood_rules("src/ranges.blood", "// a\n" * 8), [])
         self.assertEqual(check_blood_rules("src/other.blood", text), [])
+        self.assertTrue(check_blood_rules("src/main.blood", "// a\n" * 4))
+        self.assertEqual(check_blood_rules("src/main.blood", "// a\n" * 3), [])
+
+    def test_production_code_has_a_maximum_of_comment_lines(self):
+        self.assertTrue(check_production_comments({"src/a.blood": "// a\n" * 11, "src/b.blood": "// b\n" * 10}))
+        self.assertEqual(check_production_comments({"src/a.blood": "// a\n" * 10, "src/b.blood": "// b\n" * 10}), [])
+        self.assertEqual(check_production_comments({"src/a.blood": "x", "src/a_tests.blood": "// a\n" * 30}), [])
 
     def test_scanner_ignores_slashes_in_literals(self):
         text = 'let a = "//"\nlet b = r#"//"x"#\nlet c = \'"\'\nlet d = "${f("//")}//"\nlet e = \'\\\'\'\n// real\n'

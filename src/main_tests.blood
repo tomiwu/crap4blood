@@ -1,5 +1,7 @@
 namespace crap4blood
 
+bundle TestHost = { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Process.Test }
+
 fn usage_fails(items: Vec<str>) -> bool {
     let r = try parse_args(items)
     r.is_err()
@@ -16,21 +18,21 @@ test "parses help and version before other arguments" {
 }
 
 test "parses a project and an LCOV file" {
-    assert parse_args(["--lcov", "c.info"])? == .Run { project: ".", lcov: .Some("c.info"), threshold: 6.0, json: false }
-    assert parse_args(["p", "--lcov", "c.info"])? == .Run { project: "p", lcov: .Some("c.info"), threshold: 6.0, json: false }
-    assert parse_args(["--lcov", "c.info", "p"])? == .Run { project: "p", lcov: .Some("c.info"), threshold: 6.0, json: false }
+    assert parse_args(["--lcov", "c.info"])? == .Run { project: ".", lcov: .Some("c.info"), threshold: 6.0, format: .Table }
+    assert parse_args(["p", "--lcov", "c.info"])? == .Run { project: "p", lcov: .Some("c.info"), threshold: 6.0, format: .Table }
+    assert parse_args(["--lcov", "c.info", "p"])? == .Run { project: "p", lcov: .Some("c.info"), threshold: 6.0, format: .Table }
 }
 
 test "without --lcov the command measures the coverage itself" {
-    assert parse_args([])? == .Run { project: ".", lcov: .None, threshold: 6.0, json: false }
-    assert parse_args(["p"])? == .Run { project: "p", lcov: .None, threshold: 6.0, json: false }
-    assert parse_args(["--json", "p", "--threshold", "3"])? == .Run { project: "p", lcov: .None, threshold: 3.0, json: true }
+    assert parse_args([])? == .Run { project: ".", lcov: .None, threshold: 6.0, format: .Table }
+    assert parse_args(["p"])? == .Run { project: "p", lcov: .None, threshold: 6.0, format: .Table }
+    assert parse_args(["--json", "p", "--threshold", "3"])? == .Run { project: "p", lcov: .None, threshold: 3.0, format: .Json }
 }
 
 test "parses the threshold and the JSON flag" {
-    assert parse_args(["--lcov", "c", "--json"])? == .Run { project: ".", lcov: .Some("c"), threshold: 6.0, json: true }
-    assert parse_args(["--threshold", "2.5", "--lcov", "c"])? == .Run { project: ".", lcov: .Some("c"), threshold: 2.5, json: false }
-    assert parse_args(["p", "--json", "--lcov", "c", "--threshold", "10"])? == .Run { project: "p", lcov: .Some("c"), threshold: 10.0, json: true }
+    assert parse_args(["--lcov", "c", "--json"])? == .Run { project: ".", lcov: .Some("c"), threshold: 6.0, format: .Json }
+    assert parse_args(["--threshold", "2.5", "--lcov", "c"])? == .Run { project: ".", lcov: .Some("c"), threshold: 2.5, format: .Table }
+    assert parse_args(["p", "--json", "--lcov", "c", "--threshold", "10"])? == .Run { project: "p", lcov: .Some("c"), threshold: 10.0, format: .Json }
 }
 
 test "rejects a bad threshold, unknown options and extra arguments" {
@@ -101,11 +103,43 @@ fn hits_of(lines: str) -> Vec<Hit> {
     parse_lcov("SF:src/a.blood\n${lines}end_of_record\n", "/p") ?? []
 }
 
+fn built(lines: str, threshold: f64, format: Format) -> Report fails { CliError, OutlineError } {
+    let sources: Vec<Source> = [Source { file: "src/a.blood", text: source_text() }]
+    build_report(parse_outline(outline_json())?, sources, hits_of(lines), threshold, format)?
+}
+
+test "build_report renders the table and returns 0 when all functions pass" {
+    let r = built("DA:3,1\nDA:4,1\nDA:5,1\nDA:7,1\nDA:8,1\nDA:9,1\n", 6.0, .Table)?
+    assert r.code == 0
+    assert r.text.lines()[0].starts_with("FILE")
+    assert r.text.contains("PASS 2 functions")
+}
+
+test "build_report renders JSON and returns the same exit code as the table" {
+    let json = built("DA:3,1\nDA:4,1\nDA:5,1\n", 6.0, .Json)?
+    assert json.code == 1
+    assert json.text.starts_with("{\"threshold\":6.0,\"passed\":false,\"functions\":[")
+    assert json.text.contains("\"start\":7,\"end\":9,\"cc\":4,\"coverage\":0.0,\"crap\":20.0")
+    assert !json.text.contains("FILE")
+    assert built("DA:3,1\nDA:4,1\nDA:5,1\n", 6.0, .Table)?.code == 1
+}
+
+test "build_report uses the threshold for the exit code in both formats" {
+    let all = "DA:3,1\nDA:4,1\nDA:5,1\nDA:7,1\nDA:8,1\nDA:9,1\n"
+    assert [built(all, 4.0, f)?.code for f in [Format.Table, Format.Json]] == [1, 1]
+    assert [built(all, 4.5, f)?.code for f in [Format.Table, Format.Json]] == [0, 0]
+}
+
+test "build_report rejects a function without a source" {
+    let r = try build_report(parse_outline(outline_json())?, [], hits_of(""), 6.0, .Table)
+    assert r is .Err(e) && e.message.contains("NoSource")
+}
+
 test "report prints the table and returns 0 when all functions pass" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         setup_project()?
         let hits = hits_of("DA:3,1\nDA:4,1\nDA:5,1\nDA:7,1\nDA:8,1\nDA:9,1\n")
-        assert report("/p", "src", outline_json(), hits, 6.0, false)? == 0
+        assert report("/p", "src", outline_json(), hits, 6.0, .Table)? == 0
         let out = std.sys.Stdio.Capture.stdout_text()?
         assert out.lines()[0].starts_with("FILE")
         assert out.contains("PASS 2 functions")
@@ -116,7 +150,7 @@ test "report prints JSON and gives the same exit code as the table" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         setup_project()?
         let hits = hits_of("DA:3,1\nDA:4,1\nDA:5,1\n")
-        assert report("/p", "src", outline_json(), hits, 6.0, true)? == 1
+        assert report("/p", "src", outline_json(), hits, 6.0, .Json)? == 1
         let out = std.sys.Stdio.Capture.stdout_text()?
         assert out.starts_with("{\"threshold\":6.0,\"passed\":false,\"functions\":[")
         assert out.contains("\"name\":\"p.g\"")
@@ -129,10 +163,10 @@ test "report uses the threshold for the exit code in both formats" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         setup_project()?
         let hits = hits_of("DA:3,1\nDA:4,1\nDA:5,1\nDA:7,1\nDA:8,1\nDA:9,1\n")
-        assert report("/p", "src", outline_json(), hits, 4.0, false)? == 1
-        assert report("/p", "src", outline_json(), hits, 4.0, true)? == 1
-        assert report("/p", "src", outline_json(), hits, 4.5, false)? == 0
-        assert report("/p", "src", outline_json(), hits, 4.5, true)? == 0
+        assert report("/p", "src", outline_json(), hits, 4.0, .Table)? == 1
+        assert report("/p", "src", outline_json(), hits, 4.0, .Json)? == 1
+        assert report("/p", "src", outline_json(), hits, 4.5, .Table)? == 0
+        assert report("/p", "src", outline_json(), hits, 4.5, .Json)? == 0
     }
 }
 
@@ -140,14 +174,14 @@ test "report returns 1 when a function fails" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         setup_project()?
         let hits = hits_of("DA:3,1\nDA:4,1\nDA:5,1\n")
-        assert report("/p", "src", outline_json(), hits, 6.0, false)? == 1
+        assert report("/p", "src", outline_json(), hits, 6.0, .Table)? == 1
         let out = std.sys.Stdio.Capture.stdout_text()?
         assert out.contains("FAIL 1/2 functions")
     }
 }
 
 fn report_fails(json: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
-    let r = try report("/p", "src", json, hits_of(""), 6.0, false)
+    let r = try report("/p", "src", json, hits_of(""), 6.0, .Table)
     r.is_err()
 }
 
@@ -180,12 +214,12 @@ test "report excludes nested packages" {
         std.sys.write_text("/p/src/m/package.blood", "Package { name: \"m\", src: \"src\" }\n")?
         let json = "{\"outline\":[{\"name\":\"p.f\",\"file\":\"src/a.blood\",\"kind\":\"fn\",\"cc\":1},{\"name\":\"n.x\",\"file\":\"src/sub/x.blood\",\"kind\":\"fn\",\"cc\":9},{\"name\":\"m.y\",\"file\":\"src/m/src/y.blood\",\"kind\":\"fn\",\"cc\":9}]}"
         let hits = hits_of("DA:3,1\nDA:4,1\nDA:5,1\n")
-        assert report("/p", "src", json, hits, 6.0, false)? == 0
+        assert report("/p", "src", json, hits, 6.0, .Table)? == 0
     }
 }
 
 test "dispatch prints help and version" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Process.Test } {
+    provide { TestHost } {
         assert dispatch(["--help"])? == 0
         assert dispatch(["--version"])? == 0
         let out = std.sys.Stdio.Capture.stdout_text()?
@@ -200,7 +234,7 @@ fn dispatch_fails(items: Vec<str>) -> bool needs { std.sys.Env, std.sys.Fs, std.
 }
 
 test "dispatch rejects a missing or malformed LCOV file" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Process.Test } {
+    provide { TestHost } {
         setup_project()?
         assert dispatch_fails(["/p", "--lcov", "/p/none.info"])
         std.sys.write_text("/p/bad.info", "SF:a\nDA:x,1\n")?
@@ -209,7 +243,7 @@ test "dispatch rejects a missing or malformed LCOV file" {
 }
 
 test "dispatch needs a manifest" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Process.Test } {
+    provide { TestHost } {
         setup_project()?
         std.sys.write_text("/p/ok.info", "SF:src/a.blood\nDA:3,1\nend_of_record\n")?
         let r = try dispatch(["/nope", "--lcov", "/p/ok.info"])
@@ -226,7 +260,7 @@ test "working_dir_text returns the directory or an error" {
 }
 
 test "run_main prints the error to stderr and returns 2" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Process.Test } {
+    provide { TestHost } {
         std.sys.Env.Test.push_arg("--bogus")
         assert run_main() == 2
         let err = std.sys.Stdio.Capture.stderr_text()?
@@ -235,14 +269,14 @@ test "run_main prints the error to stderr and returns 2" {
 }
 
 test "run_main returns 0 for help" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Process.Test } {
+    provide { TestHost } {
         std.sys.Env.Test.push_arg("--help")
         assert run_main() == 0
     }
 }
 
 test "run_main with a project fails when blood map gives no JSON" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Process.Test } {
+    provide { TestHost } {
         setup_project()?
         std.sys.write_text("/p/ok.info", "SF:src/a.blood\nDA:3,1\nend_of_record\n")?
         std.sys.Env.Test.push_arg("/p")
@@ -286,7 +320,7 @@ test "check_bloodwork names a missing bloodwork" {
 }
 
 test "dispatch without --lcov fails when bloodwork writes no LCOV file and removes the temporary directory" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Process.Test } {
+    provide { TestHost } {
         setup_project()?
         std.sys.Fs.make_dir_all("/tmp")?
         let r = try dispatch(["/p"])
@@ -328,42 +362,36 @@ layer FakeBloodwork(code: u8): std.sys.Process needs { std.sys.Fs } {
 }
 
 test "dispatch without --lcov measures the coverage, keeps stdout for the report and removes the directory" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
-        provide { FakeBloodwork(0) } {
-            setup_project()?
-            std.sys.Fs.make_dir_all("/tmp")?
-            let r = try dispatch(["/p"])
-            assert r is .Err(e) && e.message.starts_with("invalid outline JSON")
-            assert std.sys.Stdio.Capture.stderr_text()? == "bw out\nbw err\n"
-            assert std.sys.Stdio.Capture.stdout_text()? == ""
-            assert std.sys.Fs.list("/tmp")?.is_empty()
-        }
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(0) } {
+        setup_project()?
+        std.sys.Fs.make_dir_all("/tmp")?
+        let r = try dispatch(["/p"])
+        assert r is .Err(e) && e.message.starts_with("invalid outline JSON")
+        assert std.sys.Stdio.Capture.stderr_text()? == "bw out\nbw err\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Fs.list("/tmp")?.is_empty()
     }
 }
 
 test "dispatch without --lcov reports bloodwork failures, shows its output and removes the directory" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
-        provide { FakeBloodwork(2) } {
-            setup_project()?
-            std.sys.Fs.make_dir_all("/tmp")?
-            let r = try dispatch(["/p"])
-            assert r is .Err(e) && e.message == "bloodwork failed with exit code 2"
-            assert std.sys.Stdio.Capture.stderr_text()? == "bw out\nbw err\n"
-            assert std.sys.Fs.list("/tmp")?.is_empty()
-        }
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(2) } {
+        setup_project()?
+        std.sys.Fs.make_dir_all("/tmp")?
+        let r = try dispatch(["/p"])
+        assert r is .Err(e) && e.message == "bloodwork failed with exit code 2"
+        assert std.sys.Stdio.Capture.stderr_text()? == "bw out\nbw err\n"
+        assert std.sys.Fs.list("/tmp")?.is_empty()
     }
 }
 
 test "dispatch without --lcov fails when the private directory exists and leaves it alone" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
-        provide { FakeBloodwork(0) } {
-            setup_project()?
-            std.sys.Fs.make_dir_all("/tmp/crap4blood-4242")?
-            let r = try dispatch(["/p"])
-            assert r is .Err(e) && e.message == "cannot create the temporary directory /tmp/crap4blood-4242"
-            assert std.sys.Fs.exists("/tmp/crap4blood-4242")?
-            assert std.sys.Stdio.Capture.stderr_text()? == ""
-        }
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(0) } {
+        setup_project()?
+        std.sys.Fs.make_dir_all("/tmp/crap4blood-4242")?
+        let r = try dispatch(["/p"])
+        assert r is .Err(e) && e.message == "cannot create the temporary directory /tmp/crap4blood-4242"
+        assert std.sys.Fs.exists("/tmp/crap4blood-4242")?
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
     }
 }
 
@@ -376,7 +404,7 @@ test "remove_private fails for a missing directory" {
 }
 
 test "dispatch with --lcov does not run bloodwork" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Process.Test } {
+    provide { TestHost } {
         setup_project()?
         std.sys.Fs.make_dir_all("/tmp")?
         std.sys.write_text("/p/ok.info", "SF:src/a.blood\nDA:3,1\nend_of_record\n")?

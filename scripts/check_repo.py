@@ -63,7 +63,11 @@ def scan_blood(text):
 
 
 # The maximum number of comment lines for each refactored file. Later slices add their files.
-MAX_COMMENT_LINES = {"src/ranges.blood": 8, "src/score.blood": 2, "src/report.blood": 1, "src/lcov.blood": 2, "src/outline.blood": 2}
+MAX_COMMENT_LINES = {
+    "src/ranges.blood": 8, "src/score.blood": 2, "src/report.blood": 1, "src/lcov.blood": 2, "src/outline.blood": 2,
+    "src/main.blood": 3,
+}
+MAX_PRODUCTION_COMMENT_LINES = 20
 REAL_HANDLER = re.compile(r"\bstd\.sys\.(?:Host|SystemFs)\b")
 PROVIDE = re.compile(r"\bprovide\b")
 TOP_ITEM = re.compile(r"^[^\s}@].*", re.M)
@@ -87,6 +91,14 @@ def check_blood_rules(path, text):
     if limit is not None and len(comment_lines) > limit:
         errors.append(f"{path}: {len(comment_lines)} comment lines, the maximum is {limit}")
     return errors
+
+
+def check_production_comments(blood):
+    """All production code together has a maximum number of comment lines."""
+    total = sum(len(scan_blood(text)[1]) for path, text in blood.items() if not path.endswith("_tests.blood"))
+    if total > MAX_PRODUCTION_COMMENT_LINES:
+        return [f"src: {total} comment lines in production code, the maximum is {MAX_PRODUCTION_COMMENT_LINES}"]
+    return []
 
 
 CI_PATH = ".github/workflows/ci.yml"
@@ -239,6 +251,7 @@ def main():
         errors.extend(check_e2e_wiring(names, precommit.read_text(encoding="utf-8"), ci.read_text(encoding="utf-8")))
     blood = {f: (ROOT / f).read_text(encoding="utf-8") for f in files if f.startswith("src/") and f.endswith(".blood")}
     errors.extend(check_env_sets(blood))
+    errors.extend(check_production_comments(blood))
     for raw in sorted(set(out.split(b"\0"))):
         if not raw:
             continue
