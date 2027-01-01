@@ -17,7 +17,7 @@ Status: in development. The command measures coverage with bloodwork, or reads a
 ## Platforms
 
 - Linux x86-64: supported and tested in CI.
-- macOS arm64 (macOS 15 or later on Apple Silicon): supported but not tested in CI; it is tested by hand.
+- macOS arm64 (macOS 15 or later on Apple Silicon): supported but not tested in CI; it is tested by hand. The release workflow tries to build a binary for it.
 - Linux arm64: Blood publishes a toolchain, and `install.sh` installs it. CI does not test this platform because `setup-blood` does not support it.
 - Windows x86-64 with WSL2: use the Linux build of Blood and bloodwork inside WSL2.
 - Native Windows 10/11 x86-64: Blood is experimental. CI does not test it because `setup-blood` does not support it. bloodwork does not run on native Windows, so use `--lcov FILE` with a UTF-8 LCOV file. Build with `blood build crap4blood.main --release -o crap4blood.exe`.
@@ -352,6 +352,73 @@ Two tools keep the dependencies up to date. Both make pull requests, and the bra
 The workflows use only `GITHUB_TOKEN`. A push or a pull request from `GITHUB_TOKEN` does not start other workflows, so `scripts/update-blood.sh` starts CI with `gh workflow run ci.yml --ref <branch>` and starts the auto-merge workflow for the new pull request. For this reason `update-blood.yml` has `actions: write` in addition to `contents: write` and `pull-requests: write`. `GITHUB_TOKEN` cannot change a file in `.github/workflows`, so the `setup-blood` pin is in the local action `.github/actions/setup-blood/action.yml`. Run `bash scripts/protect-main.sh` once. It enables `allow_auto_merge` and lets `GITHUB_TOKEN` open pull requests.
 
 After a Blood version bump merges, you must rebuild the container image of the loop with `bash scripts/build-image.sh`. `scripts/start-loop.sh` rebuilds only an image that does not run, so it keeps an old image with the old Blood version.
+
+## Release
+
+A release has one archive for each platform and the file `SHA256SUMS.txt`. Each archive contains the executable `crap4blood` and `LICENSE`.
+
+| Archive | Requirements |
+|---|---|
+| `crap4blood-vX.Y.Z-linux-x86_64.tar.gz` | Linux x86-64 with glibc 2.39 or later, because the build uses Ubuntu 24.04. The binary needs no other shared library. |
+| `crap4blood-vX.Y.Z-macos-arm64.tar.gz` | macOS 15 or later on Apple Silicon. This archive can be missing. |
+
+The binary also needs the `blood` and `bloodwork` commands. See [Requirements](#requirements).
+
+### Download and verify
+
+```sh
+tag=v0.1.0
+gh release download "$tag" --repo tomiwu/crap4blood --pattern '*linux-x86_64.tar.gz' --pattern SHA256SUMS.txt
+sha256sum --check --ignore-missing SHA256SUMS.txt
+tar -xzf "crap4blood-$tag-linux-x86_64.tar.gz"
+./crap4blood --version
+```
+
+On macOS, use the pattern `'*macos-arm64.tar.gz'` and `shasum -a 256 --check --ignore-missing SHA256SUMS.txt`.
+
+### Make a release
+
+The first release must include the reusable GitHub Action. Do not push the first tag before the Action is on `main`.
+
+1. Merge a pull request that sets the same new version in `package.blood` and in every other place that reports the version: `version()` in `src/report.blood`, the tests in `src/` and `tests/fixtures/sample.expected.sarif`. In the same pull request, move the `Unreleased` changes of `CHANGELOG.md` into an entry `## [X.Y.Z] - YYYY-MM-DD`. For the first release, use the prepared entry 0.1.0. Correct its date if the release happens on a different day.
+2. Wait for CI on `main` to pass.
+3. Create and push the tag:
+
+   ```sh
+   git tag -a v0.1.0 -m "crap4blood v0.1.0" <commit>
+   git push origin v0.1.0
+   ```
+
+4. `.github/workflows/release.yml` does the rest. It checks the version and the changelog, builds the binaries, uploads the archives and the checksums, creates the GitHub Release and moves the tag `v0` to the newest `0.x` release. It adds the macOS archive later, when that build succeeds. A macOS failure does not change the Linux release.
+
+Do not move a version tag. Do not enable immutable releases for this repository, because the workflow adds the macOS archive after the publication.
+
+### Dry run and manual run
+
+A manual run is a dry run by default. It does the checks and the builds and stores the files as workflow artifacts. It publishes nothing. A dry run does not need an existing tag: without the tag, it builds the commit of the selected branch. The version in `package.blood` and the changelog entry must still agree with `tag`.
+
+```sh
+gh workflow run release.yml -f tag=v0.1.0
+```
+
+To publish an existing tag by hand, set `dry-run` to `false`:
+
+```sh
+gh workflow run release.yml -f tag=v0.1.0 -f dry-run=false
+```
+
+### Rerun
+
+You can rerun a job or the complete workflow. A rerun adds only missing files. It never replaces an archive, moves a version tag or deletes a release. It stops with an error when the files of the release do not agree with the checksums. A rerun of an older release does not move `v0` back.
+
+To add a missing macOS archive, rerun the job `build-macos` of the release run. GitHub then also runs `publish-macos`. The run can be green although this job failed, so look at the job itself:
+
+```sh
+gh run view <run-id> --json jobs --jq '.jobs[] | select(.name == "build-macos") | .databaseId'
+gh run rerun --job <job-id>
+```
+
+GitHub permits a rerun for 30 days. After that, start a manual run with `dry-run` set to `false`.
 
 ## Development
 

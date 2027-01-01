@@ -28,6 +28,18 @@ Only `src/io.blood` and `src/main.blood` have side effects. The other modules ar
 
 The main package loads only `src/`. `tests/sample/` is a separate package. Run its checks from its own directory: `(cd tests/sample && blood test)`.
 
+## Release
+
+`.github/workflows/release.yml` starts on a tag `vX.Y.Z`. `scripts/release.py` has the logic: it checks the tag, makes the archives and the checksums, publishes the release and moves the tag `v0`.
+
+```text
+validate --+--> build-linux --> release (publish, move v0) --+--> publish-macos
+           |                                                 |
+           +--> build-macos (can fail) ----------------------+
+```
+
+`scripts/check_repo.py` permits macOS and `continue-on-error` only in the job `build-macos` of this workflow. It also checks that `release` does not wait for this job.
+
 ## Repository gate
 
 `scripts/self-crap.sh` is the CRAP gate for this repository. It builds crap4blood into a temporary directory and runs the binary on this repository with threshold 6. The script fails when the binary fails or when the report has no functions. It needs `blood`, Clang and `bloodwork` on `PATH`. The CI job `crap` runs the script. See [ADR 0004](adr/0004-crap4blood-checks-itself.md).

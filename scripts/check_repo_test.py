@@ -9,7 +9,7 @@ from check_repo import (
     ROOT, MAX_COMMENT_LINES, PIN_FILES, check_blood_rules, check_e2e_wiring, check_env_sets, check_fixtures,
     check_production_comments, check_readme, check_required_checks, check_self_crap, check_text, check_version_pins,
     job_text, scan_blood, check_test_wiring, check_dependency_automation, check_readme_dependencies, check_update_script, yaml_keys,
-    DEPENDABOT, UPDATE_BLOOD, AUTO_MERGE, PROTECT_PATH, SETUP_ACTION, UPDATE_SCRIPT,
+    DEPENDABOT, UPDATE_BLOOD, AUTO_MERGE, PROTECT_PATH, SETUP_ACTION, UPDATE_SCRIPT, RELEASE,
 )
 
 CI = ".github/workflows/ci.yml"
@@ -178,6 +178,35 @@ class CheckRepoTest(unittest.TestCase):
                 with self.subTest(path=path, runner=runner):
                     text = CI_TEXT + f"\n  other:\n    runs-on: {runner}\n"
                     self.assertIn(f"{path}: macOS is not tested in CI", check_text(path, text))
+
+    def test_only_the_macos_release_job_can_fail(self):
+        release = (ROOT / RELEASE).read_text(encoding="utf-8")
+        self.assertEqual(check_text(RELEASE, release), [])
+        self.assertTrue(check_text(".github/workflows/other.yml", release))
+        optional = "    continue-on-error: true\n"
+        macos = job_text(release, "build-macos")
+        for old, new in [
+            (macos, macos.replace(optional, "")),
+            (macos, macos.replace("    timeout-minutes: 15\n", "")),
+            (macos, macos.replace("macos-15", "macos-latest")),
+            (macos, macos.replace("    steps:\n", "    steps:\n      - continue-on-error: true\n")),
+            ("  build-macos:\n", "  other:\n"),
+            ("  release:\n", "  other:\n"),
+            ("  build-linux:\n", f"  build-linux:\n{optional}"),
+            ("  release:\n", "  other:\n    runs-on: macos-15\n\n  release:\n"),
+            ("needs: [validate, build-linux]", "needs: [validate, build-linux, build-macos]"),
+            ("needs: [validate, build-linux]", "needs:\n      - validate\n      - build-macos"),
+            ("  build-linux:\n    needs: validate\n", "  build-linux:\n    needs: build-macos\n"),
+        ]:
+            with self.subTest(new=new):
+                self.assertIn(old, release)
+                self.assertTrue(check_text(RELEASE, release.replace(old, new, 1)))
+
+    def test_ci_cannot_use_the_exception_for_the_macos_release_job(self):
+        macos = job_text((ROOT / RELEASE).read_text(encoding="utf-8"), "build-macos")
+        errors = check_text(CI, f"{CI_TEXT}\n  build-macos:\n{macos}")
+        self.assertIn(f"{CI}: macOS is not tested in CI", errors)
+        self.assertIn(f"{CI}: continue-on-error is not allowed", errors)
 
     def test_required_check_names_are_the_same_everywhere(self):
         protect = (ROOT / PROTECT).read_text(encoding="utf-8")

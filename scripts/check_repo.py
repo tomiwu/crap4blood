@@ -152,6 +152,34 @@ def job_text(text, job):
     return m.group(1) if m else ""
 
 
+RELEASE = ".github/workflows/release.yml"
+MACOS_JOB = "build-macos"
+MACOS_JOB_LINES = ["    runs-on: macos-15\n", "    continue-on-error: true\n", "    timeout-minutes: 15\n"]
+
+
+def needed_jobs(text, job):
+    """All jobs that must finish before `job` starts."""
+    needs = re.search(r"^    needs:(.*(?:\n {4,}- .*)*)", job_text(text, job), re.M)
+    direct = set(re.findall(r"\w[\w-]*", needs.group(1))) if needs else set()
+    return direct.union(*(needed_jobs(text, name) for name in direct))
+
+
+def without_macos_job(text):
+    """The release workflow without its macOS build job and without the names of its two macOS jobs."""
+    return re.sub(r"\b(?:build|publish)-macos\b", "", text.replace(job_text(text, MACOS_JOB), ""))
+
+
+def check_release_workflow(path, text):
+    """Only the macOS build can fail, it has a timeout, and the Linux release does not wait for it."""
+    errors = [f"{path}: job {job} is missing" for job in ("release", MACOS_JOB) if job not in job_names(text)]
+    errors += missing_steps(path, MACOS_JOB, text, MACOS_JOB_LINES)
+    if job_text(text, MACOS_JOB).count("continue-on-error:") > 1:
+        errors.append(f"{path}: a step of {MACOS_JOB} must not use continue-on-error")
+    if MACOS_JOB in needed_jobs(text, "release"):
+        errors.append(f"{path}: the Linux release must not depend on {MACOS_JOB}")
+    return errors
+
+
 # The end-to-end scripts that each job must run. e2e-bloodwork.sh needs bloodwork in the same job.
 JOB_SCRIPTS = {
     "test": {"e2e-bloodwork.sh"},
@@ -411,9 +439,10 @@ def check_text(path, text):
     if path.startswith("scripts/e2e") and path.endswith(".py") and re.search(r"[\"']PATH[\"']\s*:", text):
         errors.append(f"{path}: an e2e script must not set PATH, the toolchain can be in another directory")
     if path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml")):
-        if re.search(r"macos", text, re.I):
+        shared = without_macos_job(text) if path == RELEASE else text
+        if re.search(r"macos", shared, re.I):
             errors.append(f"{path}: macOS is not tested in CI")
-        if re.search(r"continue-on-error:\s*true", text):
+        if re.search(r"continue-on-error:\s*true", shared):
             errors.append(f"{path}: continue-on-error is not allowed")
         if re.search(r"hashFiles\(", text):
             errors.append(f"{path}: conditional steps based on file existence are not allowed")
@@ -423,6 +452,8 @@ def check_text(path, text):
             errors.append(f"{path}: only secrets.GITHUB_TOKEN is allowed")
         if path == ".github/workflows/ci.yml":
             errors.extend(check_workflow(path, text))
+        if path == RELEASE:
+            errors.extend(check_release_workflow(path, text))
     return errors
 
 
