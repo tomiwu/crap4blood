@@ -16,8 +16,48 @@ priv fn render_row(r: Vec<str>, widths: Vec<u64>) -> str {
     "${r[0]}${p[0]}  ${p[1]}${r[1]}  ${r[2]}${p[2]}  ${p[3]}${r[3]}  ${p[4]}${r[4]}  ${p[5]}${r[5]}${r[6]}\n"
 }
 
-pub fn sort_rows(rows: Vec<Scored>) -> Vec<Scored> {
-    rows.clone().sorted_by_key { r => (std.Reverse.new(r.crap), r.file.clone(), r.start, r.name.clone()) }
+@derive(Copy, Eq, Show)
+pub enum Filter {
+    All
+    Failed
+}
+
+@derive(Copy, Eq, Show)
+pub enum SortKey {
+    Crap
+    File
+    Coverage
+    Cc
+    Name
+}
+
+@derive(Copy, Eq, Show)
+pub struct Display {
+    filter: Filter = .All
+    sort: SortKey = .Crap
+    top: Option<u64> = .None
+}
+
+priv fn default_order_key(r: Scored) -> (std.Reverse<f64>, str, u64, str) {
+    (std.Reverse.new(r.crap), r.file.clone(), r.start, r.name.clone())
+}
+
+pub fn sort_rows(rows: Vec<Scored>, key: SortKey) -> Vec<Scored> {
+    match key {
+        .Crap => rows.clone().sorted_by_key(default_order_key),
+        .File => rows.clone().sorted_by_key { r => (r.file.clone(), r.start, r.name.clone()) },
+        .Coverage => rows.clone().sorted_by_key { r => (r.coverage, default_order_key(r)) },
+        .Cc => rows.clone().sorted_by_key { r => (std.Reverse.new(r.cc), default_order_key(r)) },
+        .Name => rows.clone().sorted_by_key { r => (r.name.clone(), r.file.clone(), r.start) },
+    }
+}
+
+pub fn select_rows(rows: Vec<Scored>, threshold: f64, display: Display) -> Vec<Scored> {
+    let shown = match display.filter {
+        .All => rows.clone(),
+        .Failed => [r.clone() for r in rows if exceeds(r.crap, threshold)],
+    }
+    sort_rows(shown, display.sort).slice(0, std.num.min(display.top ?? shown.len(), shown.len()))
 }
 
 pub fn result_line(rows: Vec<Scored>, threshold: f64) -> str {
@@ -35,9 +75,9 @@ priv fn table_row(r: Scored, threshold: f64) -> Vec<str> {
     [r.file.clone(), "${r.start}", r.name.clone(), "${r.cc}", coverage, fixed(r.crap, 100, 2), mark]
 }
 
-pub fn render_table(rows: Vec<Scored>, threshold: f64) -> str {
+pub fn render_table(rows: Vec<Scored>, threshold: f64, display: Display) -> str {
     let header: Vec<str> = ["FILE", "LINE", "FUNCTION", "CC", "COV", "CRAP", ""]
-    let table = [table_row(r, threshold) for r in sort_rows(rows)]
+    let table = [table_row(r, threshold) for r in select_rows(rows, threshold, display)]
     let widths = [table.fold(header[i].len()) { acc, row => std.num.max(acc, row[i].len()) } for i in 0..6]
     let body = std.text.join([render_row(row, widths) for row in table], "")
     "${render_row(header, widths)}$body${result_line(rows, threshold)}"
@@ -51,7 +91,7 @@ pub enum Format {
 
 @derive(Copy, Eq, Show)
 pub enum View {
-    Full
+    Full { display: Display }
     Summary
 }
 
@@ -62,9 +102,9 @@ priv struct JsonReport {
     functions: Vec<Scored>
 }
 
-pub fn render_json(rows: Vec<Scored>, threshold: f64) -> str {
-    let functions = sort_rows(rows)
-    let report = JsonReport { threshold, passed: count_failures(functions, threshold) == 0, functions }
+pub fn render_json(rows: Vec<Scored>, threshold: f64, display: Display) -> str {
+    let functions = select_rows(rows, threshold, display)
+    let report = JsonReport { threshold, passed: count_failures(rows, threshold) == 0, functions }
     "${std.json.encode(report)}\n"
 }
 
@@ -88,7 +128,7 @@ pub fn summarize(rows: Vec<Scored>, threshold: f64) -> Summary requires !rows.is
     let functions = rows.len()
     let failed = count_failures(rows, threshold)
     let total = rows.fold(0.0) { acc, r => acc + r.crap }
-    Summary { functions, passed: functions - failed, failed, average_crap: total / functions.to_f64(), worst: sort_rows(rows)[0].clone() }
+    Summary { functions, passed: functions - failed, failed, average_crap: total / functions.to_f64(), worst: sort_rows(rows, .Crap)[0].clone() }
 }
 
 pub fn render_summary(rows: Vec<Scored>, threshold: f64) -> str {
@@ -105,8 +145,8 @@ pub fn render_json_summary(rows: Vec<Scored>, threshold: f64) -> str {
 
 pub fn render(rows: Vec<Scored>, threshold: f64, format: Format, view: View) -> str {
     match (format, view) {
-        (.Table, .Full) => render_table(rows, threshold),
-        (.Json, .Full) => render_json(rows, threshold),
+        (.Table, .Full(display)) => render_table(rows, threshold, display),
+        (.Json, .Full(display)) => render_json(rows, threshold, display),
         (.Table, .Summary) => render_summary(rows, threshold),
         (.Json, .Summary) => render_json_summary(rows, threshold),
     }

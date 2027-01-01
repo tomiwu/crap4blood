@@ -101,6 +101,36 @@ expect_exit 0 "--summary --json, all functions pass" "$bin" tests/sample --lcov 
 grep -q '"passed":true,"summary":' "$tmp/out" || { echo "e2e FAIL: the JSON summary does not pass" >&2; exit 1; }
 expect_exit 2 "--summary, malformed LCOV" "$bin" tests/sample --lcov "$fixtures/sample-malformed.lcov" --summary
 [ ! -s "$tmp/out" ] || { echo "e2e FAIL: a tool error wrote a report" >&2; exit 1; }
+# The display options change only the table rows and the JSON list. They never change the exit code or the final line.
+sample=("$bin" tests/sample --lcov "$fixtures/sample.lcov")
+expect_exit 1 "--sort crap" "${sample[@]}" --sort crap
+diff -u "$fixtures/sample.expected" "$tmp/out" || { echo "e2e FAIL: --sort crap differs" >&2; exit 1; }
+expect_exit 1 "--failed" "${sample[@]}" --failed
+diff -u "$fixtures/sample-failed.expected" "$tmp/out" || { echo "e2e FAIL: --failed differs" >&2; exit 1; }
+expect_exit 1 "--sort name --top 1 --json" "${sample[@]}" --sort name --top 1 --json
+diff -u "$fixtures/sample-top.expected.json" "$tmp/out" || { echo "e2e FAIL: --top JSON differs" >&2; exit 1; }
+expect_exit 1 "--sort file --top 1 hides the failing function" "${sample[@]}" --sort file --top 1
+! grep -q 'sample.untested' "$tmp/out" || { echo "e2e FAIL: --top 1 shows sample.untested" >&2; exit 1; }
+grep -qx 'FAIL 1/6 functions have CRAP >= 6.00' "$tmp/out" || { echo "e2e FAIL: --top changed the final line" >&2; exit 1; }
+expect_exit 0 "--failed --json, all functions pass" "$bin" tests/sample --lcov "$fixtures/sample-full.lcov" --failed --json
+grep -qx '{"threshold":6.0,"passed":true,"functions":\[\]}' "$tmp/out" || { echo "e2e FAIL: --failed JSON is not empty" >&2; exit 1; }
+# expect_usage_error ARGUMENT...: exit code 2, no report on stdout and an error on stderr.
+expect_usage_error() {
+  expect_exit 2 "sample $*" "${sample[@]}" "$@"
+  [ ! -s "$tmp/out" ] || { echo "e2e FAIL: $*: a usage error wrote a report" >&2; exit 1; }
+  grep -q '^crap4blood: --' "$tmp/err" || { echo "e2e FAIL: $*: no error message" >&2; exit 1; }
+}
+for bad in 0 -1 +1 1.5 abc 18446744073709551616 ""; do
+  expect_usage_error --top "$bad"
+done
+for bad in line CRAP ""; do
+  expect_usage_error --sort "$bad"
+done
+expect_usage_error --top
+expect_usage_error --sort
+expect_usage_error --summary --top 1
+expect_usage_error --failed --summary
+expect_usage_error --summary --json --sort crap
 # The score 20 of sample.untested is a boundary: a score equal to the threshold fails.
 for format in "" "--json"; do
   expect_exit 1 "--threshold 20 $format (score equals threshold)" "$bin" tests/sample --lcov "$fixtures/sample.lcov" --threshold 20 $format
