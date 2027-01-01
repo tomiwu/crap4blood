@@ -24,13 +24,12 @@ priv fn usage_error(message: str) -> CliError {
     CliError { message: "$message\n${usage_text()}" }
 }
 
-priv fn option_value(args: Vec<str>, mut i: u64, missing: str) -> str fails { CliError } {
-    i += 1
+priv fn option_value(args: Vec<str>, i: u64, missing: str) -> str fails { CliError } {
     args.get_cloned(i) ?? fail usage_error(missing)
 }
 
 priv fn threshold_value(text: str) -> f64 fails { CliError } {
-    try { parse_threshold(text)? } catch { _ => fail usage_error("--threshold needs a positive finite number, not: $text") }
+    parse_threshold(text) ?? fail usage_error("--threshold needs a positive finite number, not: $text")
 }
 
 priv fn positional(project: Option<str>, arg: str) -> str fails { CliError } {
@@ -44,35 +43,29 @@ priv fn positional(project: Option<str>, arg: str) -> str fails { CliError } {
 }
 
 priv fn parse_run(args: Vec<str>) -> Cli fails { CliError } {
-    let project: Option<str> = .None
-    let lcov: Option<str> = .None
-    let threshold = default_threshold()
-    let format = Format.Table
-    let i: u64 = 0
-    loop {
+    loop (i: u64 = 0, project: Option<str> = .None, lcov: Option<str> = .None, threshold = default_threshold(), format = Format.Table) {
         let .Some(arg) = args.get_cloned(i) else { return .Run { project: project ?? ".", lcov, threshold, format } }
         match arg {
-            "--lcov" => { lcov = .Some(option_value(args, mut i, "--lcov needs a file")?) },
-            "--threshold" => { threshold = threshold_value(option_value(args, mut i, "--threshold needs a number")?)? },
-            "--json" => { format = .Json },
-            _ => { project = .Some(positional(project, arg)?) },
+            "--lcov" => continue(i + 2, project, .Some(option_value(args, i + 1, "--lcov needs a file")?), threshold, format),
+            "--threshold" => continue(i + 2, project, lcov, threshold_value(option_value(args, i + 1, "--threshold needs a number")?)?, format),
+            "--json" => continue(i + 1, project, lcov, threshold, .Json),
+            _ => continue(i + 1, .Some(positional(project, arg)?), lcov, threshold, format),
         }
-        i += 1
     }
 }
 
 pub fn parse_args(args: Vec<str>) -> Cli fails { CliError } {
     if args.contains("--help") {
-        return .Help
+        .Help
+    } else if args.contains("--version") {
+        .Version
+    } else {
+        parse_run(args)?
     }
-    if args.contains("--version") {
-        return .Version
-    }
-    parse_run(args)?
 }
 
 priv fn read_text(path: str) -> str needs { std.sys.Fs } fails { CliError } {
-    try { std.sys.Fs.read_text(path)? } catch { _ => fail CliError { message: "cannot read $path" } }
+    std.sys.Fs.read_text(path) ?? fail CliError { message: "cannot read $path" }
 }
 
 // `Fs.resolve` succeeds for a missing path, so a missing or unresolved file keeps its lexical path.
@@ -97,7 +90,7 @@ pub fn map_text(r: Result<std.sys.Output, std.sys.IoError>) -> str fails { CliEr
 }
 
 priv fn path_exists(path: str) -> bool needs { std.sys.Fs } fails { CliError } {
-    try { std.sys.Fs.exists(path)? } catch { _ => fail CliError { message: "cannot check $path" } }
+    std.sys.Fs.exists(path) ?? fail CliError { message: "cannot check $path" }
 }
 
 priv fn load_defs(project: str, dir: str, json: str, rules: PathRules) -> Vec<Def> needs { std.sys.Fs } fails { CliError } {
@@ -108,7 +101,7 @@ priv fn load_defs(project: str, dir: str, json: str, rules: PathRules) -> Vec<De
 }
 
 priv fn emit(text: str) -> () needs { std.sys.Stdio } fails { CliError } {
-    try { std.sys.Stdio.write_out(std.bytes.of_str(text))? } catch { _ => fail CliError { message: "cannot write output" } }
+    std.sys.Stdio.write_out(std.bytes.of_str(text)) ?? fail CliError { message: "cannot write output" }
 }
 
 pub struct Report {
@@ -134,7 +127,7 @@ pub fn report(project: str, dir: str, outline: str, hits: Vec<Hit>, rules: PathR
 
 // LCOV files can have absolute paths, so the project root must be the physical path, without symbolic links.
 priv fn absolute_root(project: str, rules: PathRules) -> str needs { std.sys.Fs } fails { CliError } {
-    let dir = try { std.sys.Fs.resolve(project)? } catch { _ => fail CliError { message: "cannot resolve the project path $project" } }
+    let dir = std.sys.Fs.resolve(project) ?? fail CliError { message: "cannot resolve the project path $project" }
     project_root(dir, ".", rules)
 }
 
@@ -156,13 +149,13 @@ pub fn check_bloodwork(r: Result<std.sys.Output, std.sys.IoError>) -> () fails {
 }
 
 priv fn remove_private(path: str) -> () needs { std.sys.Fs } fails { CliError } {
-    try { std.sys.Fs.remove_tree(path)? } catch { _ => fail CliError { message: "cannot remove the temporary directory $path" } }
+    std.sys.Fs.remove_tree(path) ?? fail CliError { message: "cannot remove the temporary directory $path" }
 }
 
 // Bloodwork output goes to stderr, so that stdout has only the report. A failed write does not stop the report.
 priv fn measured_hits(project: str, dir: str, root: str, rules: PathRules) -> Vec<Hit> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
     let tmp = std.path.join(std.sys.temp_dir(), "crap4blood-${std.sys.Process.pid()}")
-    try { std.sys.Fs.create_dir_mode(tmp, 448)? } catch { _ => fail CliError { message: "cannot create the temporary directory $tmp" } }
+    std.sys.Fs.create_dir_mode(tmp, 448) ?? fail CliError { message: "cannot create the temporary directory $tmp" }
     defer remove_private(tmp)?
     let lcov = std.path.join(tmp, "coverage.info")
     let r = try std.sys.Process.run_status(bloodwork_command(project, lcov, dir))
