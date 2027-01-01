@@ -23,22 +23,15 @@ pub fn parse_outline(text: str) -> Vec<Def> fails { OutlineError } {
     doc.outline
 }
 
-priv fn text_between_first_quotes(text: str) -> str {
-    let parts = text.split("\"")
-    if parts.len() >= 3 { parts[1].clone() } else { "" }
-}
-
 pub fn source_dir(manifest: str) -> str {
     let lines = [l.trim() for l in without_bom(manifest).replace("{", "\n").replace(",", "\n").lines()]
     let .Some(line) = lines.find { l => l.starts_with("src:") } else { return "." }
-    let value = text_between_first_quotes(line)
-    if value.is_empty() { "." } else { value }
+    let parts = line.split("\"")
+    if parts.len() >= 3 && !parts[1].is_empty() { parts[1].clone() } else { "." }
 }
 
 pub fn is_test_file(path: str) -> bool {
-    let parts = path.split("/")
-    let name = parts.pop() ?? ""
-    name == "tests.blood" || name.ends_with("_test.blood") || name.ends_with("_tests.blood") || name.ends_with("_spec.blood")
+    ["/tests.blood", "_test.blood", "_tests.blood", "_spec.blood"].any { suffix => "/$path".ends_with(suffix) }
 }
 
 pub fn in_dir(file: str, dir: str) -> bool {
@@ -58,19 +51,16 @@ pub fn select_functions(defs: Vec<Def>, dir: str, nested: Vec<str>) -> Vec<Def> 
     defs.filter { d => d.kind == "fn" && is_project_file(d.file, dir, nested) }
 }
 
-priv fn ancestors(file: str) -> Vec<str> {
-    let parts = file.split("/")
-    [std.text.join(parts.slice(0, i), "/") for i in 1..parts.len()]
-}
-
 priv fn first_occurrences(items: Vec<str>) -> Vec<str> {
-    [items[i].clone() for i in 0..items.len() if items.find_index { x => x == items[i] } == .Some(i)]
+    let seen: Set<str> = Set.new()
+    [x.clone() for x in items if seen.insert(x.clone())]
 }
 
-// Blood 0.0.25 has no flat_map, and `fold` borrows its accumulator, so a fold copies the list at each step.
 pub fn parent_dirs(defs: Vec<Def>) -> Vec<str> {
     let dirs: Vec<str> = []
-    for file in distinct_files(defs) { dirs.append_move(ancestors(file)) }
+    for file in distinct_files(defs) {
+        dirs.append_move([file[0..i].clone() for i in 0..file.len() if file.byte(i) == SLASH])
+    }
     first_occurrences(dirs)
 }
 
