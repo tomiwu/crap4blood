@@ -47,6 +47,24 @@ test "rejects a bad threshold, unknown options and extra arguments" {
     assert usage_fails(["a", "--lcov", "c", "--json", "b"])
 }
 
+fn usage_message(items: Vec<str>) -> str {
+    let r = try parse_args(items)
+    if r is .Err(e) { e.message.lines()[0].clone() } else { "" }
+}
+
+test "reports the first wrong argument from left to right" {
+    assert usage_message(["--threshold", "x", "--bogus"]) == "--threshold needs a positive finite number, not: x"
+    assert usage_message(["--bogus", "--threshold", "x"]) == "unknown option: --bogus"
+    assert usage_message(["a", "b", "--lcov"]) == "only one PROJECT is allowed"
+    assert usage_message(["a", "--lcov"]) == "--lcov needs a file"
+    assert usage_message(["--json", "--threshold"]) == "--threshold needs a number"
+}
+
+test "an option takes the next argument as its value and the last value wins" {
+    assert parse_args(["--lcov", "--json"])? == .Run { project: ".", lcov: .Some("--json"), threshold: 6.0, format: .Table }
+    assert parse_args(["--lcov", "a", "--lcov", "b", "--threshold", "2", "--threshold", "3"])? == .Run { project: ".", lcov: .Some("b"), threshold: 3.0, format: .Table }
+}
+
 test "the usage text names the new options" {
     assert usage_text().contains("[--threshold N] [--json]")
 }
