@@ -102,34 +102,80 @@ def check_production_comments(blood):
 
 
 CI_PATH = ".github/workflows/ci.yml"
-REQUIRED_JOBS = ["check", "lint", "test", "build", "crap"]
+LINUX_JOBS = ["check", "lint", "test", "build", "crap"]
+PLATFORM_JOB = "platforms"
+PLATFORM_RUNNERS = ["macos-15"]
+REQUIRED_JOBS = [*LINUX_JOBS, PLATFORM_JOB]
 REQUIRED_WORKFLOW_LINES = [
     "permissions:\n  contents: read\n",
     "  workflow_dispatch:\n",
     "  pull_request:\n",
 ]
-STEPS_IN_EVERY_JOB = [
+LINUX_STEPS = [
+    "    runs-on: ubuntu-24.04\n",
     "uses: actions/checkout@v7",
     "uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25",
     "run: sudo apt-get update && sudo apt-get install -y clang lld",
     "run: bash scripts/require-clang.sh",
 ]
+PLATFORM_STEPS = [
+    "      fail-fast: false\n",
+    "    runs-on: ${{ matrix.os }}\n",
+    "    defaults:\n      run:\n        shell: bash\n",
+    "uses: actions/checkout@v7",
+    "uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25",
+    "run: bash scripts/require-clang.sh",
+    "run: blood check",
+    "run: (cd tests/sample && blood check)",
+    "run: blood lint",
+    "run: blood test",
+    "run: (cd tests/sample && blood test)",
+    'bash scripts/install-bloodwork.sh "$RUNNER_TEMP/bin"',
+    'run: blood build crap4blood.main --release -o "$RUNNER_TEMP/crap4blood"',
+    'run: bash scripts/e2e.sh "$RUNNER_TEMP/crap4blood"',
+    'run: bash scripts/e2e-bloodwork.sh "$RUNNER_TEMP/crap4blood"',
+]
+MATRIX_OS = re.compile(r"^        os: \[(.*)\]$", re.M)
+
+
+def job_names(text):
+    return re.findall(r"^  (\w[\w-]*):[ \t]*$", text.partition("\njobs:\n")[2], re.M)
+
+
+def matrix_runners(job):
+    m = MATRIX_OS.search(job)
+    return [runner.strip() for runner in m.group(1).split(",") if runner.strip()] if m else []
+
+
+def job_checks(text, job):
+    """The check names of one job. A job with a matrix has one check for each runner: `job (runner)`."""
+    runners = matrix_runners(job_text(text, job))
+    return [f"{job} ({runner})" for runner in runners] if runners else [job]
+
+
+def required_checks(text):
+    return [name for job in job_names(text) for name in job_checks(text, job)]
+
+
+def missing_steps(path, job, text, steps):
+    body = job_text(text, job)
+    return [f"{path}: job {job} must have {step.strip()!r}" for step in steps if step not in body]
 
 
 def check_workflow(path, text):
-    errors = []
-    for job in REQUIRED_JOBS:
-        if not re.search(rf"^  {job}:[ \t]*$", text, re.M):
-            errors.append(f"{path}: job {job} is missing")
-    for line in REQUIRED_WORKFLOW_LINES:
-        if line not in text:
-            errors.append(f"{path}: missing {line.strip()!r}")
-    jobs = len(re.findall(r"^    runs-on: ubuntu-24\.04$", text, re.M))
-    if jobs != len(REQUIRED_JOBS):
-        errors.append(f"{path}: every job must run on ubuntu-24.04")
-    for step in STEPS_IN_EVERY_JOB:
-        if text.count(step) != jobs:
-            errors.append(f"{path}: every job must have the step {step!r}")
+    errors = [f"{path}: job {job} is missing" for job in REQUIRED_JOBS if job not in job_names(text)]
+    errors += [f"{path}: job {job} is not allowed" for job in job_names(text) if job not in REQUIRED_JOBS]
+    errors += [f"{path}: missing {line.strip()!r}" for line in REQUIRED_WORKFLOW_LINES if line not in text]
+    for job in LINUX_JOBS:
+        errors += missing_steps(path, job, text, LINUX_STEPS)
+        if "matrix" in job_text(text, job):
+            errors.append(f"{path}: job {job} must not use a matrix, it changes the check name")
+    platforms = job_text(text, PLATFORM_JOB)
+    errors += missing_steps(path, PLATFORM_JOB, text, PLATFORM_STEPS)
+    if matrix_runners(platforms) != PLATFORM_RUNNERS:
+        errors.append(f"{path}: job {PLATFORM_JOB} must run on the runners {PLATFORM_RUNNERS}")
+    if "apt-get" in platforms:
+        errors.append(f"{path}: job {PLATFORM_JOB} must not use apt-get")
     if re.search(r"^\s*(?:- )?if:|\|\| true|\bsecrets\.", text, re.M):
         errors.append(f"{path}: conditional steps, '|| true' and secrets are not allowed")
     return errors
@@ -141,6 +187,14 @@ def job_text(text, job):
     return m.group(1) if m else ""
 
 
+# The end-to-end scripts that each job must run. e2e-bloodwork.sh needs bloodwork in the same job.
+JOB_SCRIPTS = {
+    "test": {"e2e-bloodwork.sh"},
+    "build": {"e2e.sh"},
+    PLATFORM_JOB: {"e2e.sh", "e2e-bloodwork.sh"},
+}
+
+
 def check_e2e_wiring(scripts, precommit_text, ci_text):
     """Each e2e script must run in scripts/precommit.sh and in CI. A script that needs bloodwork needs it in its job."""
     errors = []
@@ -149,11 +203,52 @@ def check_e2e_wiring(scripts, precommit_text, ci_text):
             errors.append(f"scripts/precommit.sh: does not run scripts/{name}")
         if f"scripts/{name}" not in ci_text:
             errors.append(f"{CI_PATH}: does not run scripts/{name}")
-    if "e2e-bloodwork.sh" in scripts:
-        test_job = job_text(ci_text, "test")
-        if "scripts/e2e-bloodwork.sh" not in test_job or "scripts/install-bloodwork.sh" not in test_job:
-            errors.append(f"{CI_PATH}: the test job must install bloodwork and run scripts/e2e-bloodwork.sh")
+    for job, names in JOB_SCRIPTS.items():
+        text, wanted = job_text(ci_text, job), names & scripts
+        missing = [name for name in sorted(wanted) if f"scripts/{name}" not in text]
+        errors += [f"{CI_PATH}: the {job} job must run scripts/{name}" for name in missing]
+        if "e2e-bloodwork.sh" in wanted and "scripts/install-bloodwork.sh" not in text:
+            errors.append(f"{CI_PATH}: the {job} job must install bloodwork")
     return errors
+
+
+PROTECT_CONTEXTS = re.compile(r'"contexts":\s*\[(.*?)\]', re.S)
+PROTECT_JOBS = re.compile(r"^for job in ([\w -]+); do$", re.M)
+LOOP_JOBS = re.compile(r"^const REQUIRED_CI_JOBS = \[(.*?)\];", re.M | re.S)
+
+
+def check_required_checks(ci_text, protect_text, loop_text):
+    """The check names in the workflow, in scripts/protect-main.sh and in the loop must be the same."""
+    want = required_checks(ci_text)
+    found = {
+        "scripts/protect-main.sh contexts": PROTECT_CONTEXTS.search(protect_text),
+        ".sandcastle/main.mts REQUIRED_CI_JOBS": LOOP_JOBS.search(loop_text),
+    }
+    errors = []
+    for name, m in found.items():
+        have = re.findall(r'"([^"]+)"', m.group(1)) if m else None
+        if have is None or sorted(have) != sorted(want):
+            errors.append(f"{name}: {have} are not the checks of the workflow: {want}")
+    jobs = PROTECT_JOBS.search(protect_text)
+    found_jobs = jobs.group(1).split() if jobs else None
+    if found_jobs != job_names(ci_text):
+        errors.append(f"scripts/protect-main.sh job check: {found_jobs} are not the jobs of the workflow")
+    return errors
+
+
+README_PLATFORMS = [
+    "Linux x86-64", "macOS 15", "Apple Silicon", "Linux arm64", "install.sh", "WSL2", "native Windows",
+    "--lcov FILE", "blood build crap4blood.main --release -o crap4blood.exe", "macOS on Intel",
+]
+
+
+def check_readme(text):
+    """The README must have a Platforms section that names each platform."""
+    section = re.search(r"^## Platforms\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    if not section:
+        return ["README.md: the section 'Platforms' is missing"]
+    missing = [name for name in README_PLATFORMS if name not in section.group(1)]
+    return [f"README.md: the section 'Platforms' does not name {name!r}" for name in missing]
 
 
 def check_self_crap(script_text, files):
@@ -249,6 +344,12 @@ def main():
     if ci.is_file() and precommit.is_file():
         names = {Path(f).name for f in files if re.fullmatch(r"scripts/e2e[\w-]*\.sh", f)}
         errors.extend(check_e2e_wiring(names, precommit.read_text(encoding="utf-8"), ci.read_text(encoding="utf-8")))
+    protect, loop, readme = (ROOT / f for f in ["scripts/protect-main.sh", ".sandcastle/main.mts", "README.md"])
+    if ci.is_file() and protect.is_file() and loop.is_file():
+        texts = [f.read_text(encoding="utf-8") for f in (ci, protect, loop)]
+        errors.extend(check_required_checks(*texts))
+    if readme.is_file():
+        errors.extend(check_readme(readme.read_text(encoding="utf-8")))
     blood = {f: (ROOT / f).read_text(encoding="utf-8") for f in files if f.startswith("src/") and f.endswith(".blood")}
     errors.extend(check_env_sets(blood))
     errors.extend(check_production_comments(blood))
