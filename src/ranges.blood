@@ -65,7 +65,6 @@ priv enum Step {
     Next
 }
 
-const NL: u8 = 10
 const QUOTE: u8 = 34
 const DOLLAR: u8 = 36
 const HASH: u8 = 35
@@ -79,7 +78,18 @@ priv fn byte_at(src: str, i: u64) -> u8 {
 }
 
 priv fn has_text_at(src: str, i: u64, text: str) -> bool {
-    i + text.len() <= src.len() && src[i..i + text.len()] == text
+    if i + text.len() > src.len() {
+        return false
+    }
+    loop (k: u64 = 0) {
+        if k >= text.len() {
+            break true
+        }
+        if src.byte(i + k) != text.byte(k) {
+            break false
+        }
+        continue(k + 1)
+    }
 }
 
 priv fn in_range(c: u8, lo: u8, hi: u8) -> bool {
@@ -220,11 +230,10 @@ pub fn tokenize(src: str) -> Vec<Token> fails { RangeError } {
             break tokens
         }
         let s = scan(src, i)?
-        let end = s.end
         if s.text is .Some(text) {
             tokens.push(Token { text, line })
         }
-        continue(end, line + count_lines(src, i, end), tokens)
+        continue(s.end, line + count_lines(src, i, s.end), tokens)
     }
 }
 
@@ -272,15 +281,18 @@ priv fn close_index(tokens: Vec<Token>, open: u64) -> u64 fails { RangeError } {
 
 // A `fn` with a name starts the next declaration. A `fn` with `(` is a function type.
 priv fn ends_search(tokens: Vec<Token>, j: u64) -> bool {
-    let stops: Vec<str> = [";", "}", "="]
-    stops.contains(tokens[j].text) || tokens[j].text == "fn" && is_name_token(tokens, j + 1)
+    let text = tokens[j].text
+    text == ";" || text == "}" || text == "=" || (text == "fn" && is_name_token(tokens, j + 1))
 }
 
-// A `{` after `needs`, `fails` or `from` is part of the signature.
+priv fn is_clause(text: str) -> bool {
+    text == "needs" || text == "fails" || text == "from" || text == "ensures"
+}
+
+// A `{` after `needs`, `fails`, `from` or `ensures` is part of the signature.
 priv fn token_step(tokens: Vec<Token>, j: u64) -> Step {
     if tokens[j].text == "{" {
-        let clauses: Vec<str> = ["needs", "fails", "from", "ensures"]
-        return if clauses.contains(tokens[j - 1].text) { .Skip } else { .Body }
+        return if is_clause(tokens[j - 1].text) { .Skip } else { .Body }
     }
     if ends_search(tokens, j) { .Stop } else { .Next }
 }
@@ -302,8 +314,7 @@ priv fn find_body(tokens: Vec<Token>, from: u64) -> Option<u64> fails { RangeErr
 
 priv fn fn_found(tokens: Vec<Token>, i: u64) -> Option<Found> fails { RangeError } {
     let .Some(n) = read_name(tokens, i + 1) else { return .None }
-    let openers: Vec<str> = ["(", "<"]
-    if n.next >= tokens.len() || !openers.contains(tokens[n.next].text) {
+    if n.next >= tokens.len() || (tokens[n.next].text != "(" && tokens[n.next].text != "<") {
         return .None
     }
     let .Some(body) = find_body(tokens, n.next)? else { return .None }
@@ -326,8 +337,7 @@ priv fn block_after(tokens: Vec<Token>, i: u64) -> u64 fails { RangeError } {
 }
 
 priv fn read_token(tokens: Vec<Token>, i: u64) -> (Option<Found>, u64) fails { RangeError } {
-    let blocks: Vec<str> = ["impl", "trait"]
-    if blocks.contains(tokens[i].text) {
+    if tokens[i].text == "impl" || tokens[i].text == "trait" {
         return (.None, block_after(tokens, i)?)
     }
     (if tokens[i].text == "fn" { fn_found(tokens, i)? } else { .None }, i + 1)

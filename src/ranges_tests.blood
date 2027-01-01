@@ -52,6 +52,23 @@ test "character literals are one token" {
     assert t[3] == "x"
 }
 
+test "unicode in comments, strings, raw strings, characters and names" {
+    let src = r#"fn café() {
+    // π
+    let a = "π"
+    let b = r"π"
+    let c = 'π'
+    let d = "${"π"}"
+}
+"#
+    assert ranges_of(src) == [range("café", 1, 7)]
+    let toks = tokenize(src)?
+    assert toks[0].text == "fn"
+    assert toks[1].text == "café"
+    assert toks[toks.len() - 1].text == "}"
+    assert toks[toks.len() - 1].line == 7
+}
+
 test "raw strings are one token" {
     let t = texts("r\"}\" r#\"}\"# r##\"a\"#}\"## y")
     assert t.len() == 4
