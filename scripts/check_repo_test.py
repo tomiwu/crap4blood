@@ -28,6 +28,12 @@ class CheckRepoTest(unittest.TestCase):
         self.assertTrue(check_text("src/score.blood", "namespace crap4blood\nstd.sys.Fs.read_text(p)"))
         self.assertTrue(check_text(CI, "continue-on-error: true"))
 
+    def test_outline_unique_values_must_not_use_a_mutable_set(self):
+        bad = "namespace crap4blood\npriv fn first_occurrences(items: Vec<str>) -> Vec<str> {\n    let seen: Set<str> = Set.new()\n}\n"
+        self.assertTrue(check_text("src/outline.blood", bad))
+        self.assertEqual(check_text("src/outline.blood", "namespace crap4blood\npriv fn first_occurrences(items: Vec<str>) -> Vec<str> {\n    items.clone()\n}\n"), [])
+        self.assertEqual(check_text("src/ranges.blood", bad), [])
+
     def test_production_code_must_not_read_pwd(self):
         read = 'namespace crap4blood\nlet p = std.sys.Env.var("PWD")'
         self.assertTrue(check_text("src/main.blood", read))

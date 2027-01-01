@@ -94,6 +94,19 @@ test "reports the line number of the bad record" {
     assert r is .Err(e) && e.line == 3
 }
 
+test "reports the first bad record when a later record is also bad" {
+    let bad_hit = try parse_lcov("SF:a\nDA:zz\nend_of_record\nSF:\n", "/p", .Posix)
+    assert bad_hit is .Err(e) && e.line == 2
+    let bad_file = try parse_lcov("TN:\n  SF: \t \nDA:zz\n", "/p", .Posix)
+    assert bad_file is .Err(e) && e.line == 2
+}
+
+test "each hit belongs to the last SF record before it" {
+    let hits = parse_lcov("SF:a\n  DA: 1 , 2 \nLF:1\nDA:2,0\nSF: /p/b \nDA:3,1\nend_of_record\n", "/p", .Posix)?
+    assert files_of(hits) == ["a", "a", "b"]
+    assert [h.line for h in hits] == [1, 2, 3]
+}
+
 test "project_root joins the working directory and the project" {
     assert project_root("/work", ".", .Posix) == "/work"
     assert project_root("/work", "sub/../p", .Posix) == "/work/p"

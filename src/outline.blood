@@ -52,8 +52,7 @@ pub fn select_functions(defs: Vec<Def>, dir: str, nested: Vec<str>) -> Vec<Def> 
 }
 
 priv fn first_occurrences(items: Vec<str>) -> Vec<str> {
-    let seen: Set<str> = Set.new()
-    [x.clone() for x in items if seen.insert(x.clone())]
+    [items[i].clone() for i in 0..items.len() if (try items.index_of(items[i].clone())) is .Ok(at) && at == i]
 }
 
 pub fn parent_dirs(defs: Vec<Def>) -> Vec<str> {
