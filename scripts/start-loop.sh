@@ -97,7 +97,8 @@ fi
 # Blueprint v0.4: Claude Code is primary. Cursor CLI fallback chain on a Claude limit.
 export AGENT_PRIMARY=claude
 export CURSOR_FALLBACK=1
-export CLAUDE_MODEL="${CLAUDE_MODEL:-claude-sonnet-5-5}"
+# Owner rule 2027-01-01 17:06: Claude Opus 5.6 writes the code for the simplification pass.
+export CLAUDE_MODEL="${CLAUDE_MODEL:-claude-opus-5-6}"
 export REVIEW_MODEL="${REVIEW_MODEL:-claude-opus-5-5}"
 export CURSOR_MODELS="${CURSOR_MODELS:-gemini-4-hydrogen-medium,gpt-6-luna-medium,claude-haiku-5-5-medium,gemini-4-neon-medium,gpt-6.1-sol-medium,claude-sonnet-5-5-high,claude-opus-5-5-medium}"
 export CURSOR_REVIEW_MODEL="${CURSOR_REVIEW_MODEL:-gpt-6-luna-medium}"
