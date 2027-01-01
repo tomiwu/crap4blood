@@ -131,6 +131,41 @@ expect_usage_error --sort
 expect_usage_error --summary --top 1
 expect_usage_error --failed --summary
 expect_usage_error --summary --json --sort crap
+# An excluded function is not in a report and does not change the exit code. LCOV records of excluded files add nothing.
+generated="$tmp/generated"
+cp -r tests/sample "$generated"
+mkdir "$generated/src/generated"
+printf 'namespace sample\n\npub fn made(a: bool, b: bool) -> i64 {\n    if a && b { 1 } else { 2 }\n}\n' >"$generated/src/generated/made.blood"
+{ cat "$fixtures/sample.lcov"; printf 'SF:src/generated/made.blood\nDA:4,0\nend_of_record\n'; } >"$tmp/generated.lcov"
+expect_exit 1 "generated file without exclusion" "$bin" "$generated" --lcov "$tmp/generated.lcov"
+grep -q 'sample.made' "$tmp/out" || { echo "e2e FAIL: the generated file is not analyzed" >&2; exit 1; }
+expect_exit 1 "--exclude src/generated/**" "$bin" "$generated" --lcov "$tmp/generated.lcov" --exclude 'src/generated/**'
+diff -u "$fixtures/sample.expected" "$tmp/out" || { echo "e2e FAIL: --exclude differs" >&2; exit 1; }
+both=("$bin" "$generated" --lcov "$tmp/generated.lcov" --exclude './src/generated/*' --exclude-fn sample.untested)
+expect_exit 0 "--exclude-fn sample.untested" "${sample[@]}" --exclude-fn sample.untested
+diff -u "$fixtures/sample-exclude.expected" "$tmp/out" || { echo "e2e FAIL: --exclude-fn differs" >&2; exit 1; }
+expect_exit 0 "--exclude and --exclude-fn, JSON" "${both[@]}" --json
+diff -u "$fixtures/sample-exclude.expected.json" "$tmp/out" || { echo "e2e FAIL: --exclude-fn JSON differs" >&2; exit 1; }
+expect_exit 0 "exclusions with --summary" "${both[@]}" --summary
+diff -u "$fixtures/sample-exclude-summary.expected" "$tmp/out" || { echo "e2e FAIL: --exclude summary differs" >&2; exit 1; }
+expect_exit 0 "exclusions with --sort name --top 1 --json" "${both[@]}" --sort name --top 1 --json
+sed -e 's/"passed":false/"passed":true/' "$fixtures/sample-top.expected.json" | diff -u - "$tmp/out" || { echo "e2e FAIL: --exclude with --top differs" >&2; exit 1; }
+expect_exit 0 "exclusions with --failed" "${both[@]}" --failed
+grep -qx 'PASS 5 functions' "$tmp/out" || { echo "e2e FAIL: --exclude with --failed differs" >&2; exit 1; }
+expect_exit 1 "patterns that match nothing" "${sample[@]}" --exclude 'none/**' --exclude-fn untested --exclude-fn SAMPLE.untested
+diff -u "$fixtures/sample.expected" "$tmp/out" || { echo "e2e FAIL: patterns that match nothing changed the table" >&2; exit 1; }
+[ ! -s "$tmp/err" ] || { echo "e2e FAIL: patterns that match nothing wrote a warning" >&2; exit 1; }
+for all in "--exclude **" "--exclude-fn *"; do
+  expect_exit 2 "$all removes every function" "${sample[@]}" "${all% *}" "${all#* }"
+  [ ! -s "$tmp/out" ] || { echo "e2e FAIL: $all: wrote a report" >&2; exit 1; }
+  grep -q '^crap4blood: the exclusions remove every function' "$tmp/err" || { echo "e2e FAIL: $all: no error message" >&2; exit 1; }
+done
+for bad in "" ./ /src/main.blood src/ src/../src/main.blood; do
+  expect_usage_error --exclude "$bad"
+done
+expect_usage_error --exclude-fn ""
+expect_usage_error --exclude
+expect_usage_error --exclude-fn
 # The score 20 of sample.untested is a boundary: a score equal to the threshold fails.
 for format in "" "--json"; do
   expect_exit 1 "--threshold 20 $format (score equals threshold)" "$bin" tests/sample --lcov "$fixtures/sample.lcov" --threshold 20 $format
