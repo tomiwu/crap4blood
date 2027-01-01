@@ -45,6 +45,10 @@ class CheckRepoTest(unittest.TestCase):
         main_fn = "namespace crap4blood\npub fn main() -> u8 {\n    provide { std.sys.Host } { run_main() }\n}\n"
         self.assertEqual(check_blood_rules("src/main.blood", main_fn), [])
         self.assertTrue(check_blood_rules("src/main.blood", main_fn.replace("fn main", "fn other")))
+        inner = "    provide { std.sys.Host } { x() }\n"
+        for item in ["layer L: S {\n", 'test "t" {\n', "impl T for S {\n    fn main() {\n"]:
+            with self.subTest(item=item):
+                self.assertTrue(check_blood_rules("src/main.blood", f"{main_fn}{item}{inner}}}\n"))
         self.assertTrue(check_blood_rules("src/score.blood", main_fn))
         self.assertTrue(check_text("src/score.blood", main_fn))
         self.assertEqual(check_blood_rules("src/score.blood", 'let a = "provide { x }" // provide'), [])

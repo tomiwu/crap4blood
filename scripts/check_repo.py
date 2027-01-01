@@ -66,7 +66,8 @@ def scan_blood(text):
 MAX_COMMENT_LINES = {"src/score.blood": 2, "src/report.blood": 1}
 REAL_HANDLER = re.compile(r"\bstd\.sys\.(?:Host|SystemFs)\b")
 PROVIDE = re.compile(r"\bprovide\b")
-TOP_FN = re.compile(r"^(?:pub\s+|priv\s+)?fn\s+(\w+)", re.M)
+TOP_ITEM = re.compile(r"^[^\s}@].*", re.M)
+MAIN_FN = re.compile(r"(?:pub\s+)?fn\s+main\b")
 
 
 def check_blood_rules(path, text):
@@ -78,8 +79,8 @@ def check_blood_rules(path, text):
             errors.append(f"{path}: a test must not provide a real host handler (std.sys.Host, std.sys.SystemFs)")
     else:
         for m in PROVIDE.finditer(code):
-            owners = [t.group(1) for t in TOP_FN.finditer(code, 0, m.start())]
-            if path != "src/main.blood" or not owners or owners[-1] != "main":
+            owners = TOP_ITEM.findall(code, 0, m.start())
+            if path != "src/main.blood" or not owners or not MAIN_FN.match(owners[-1]):
                 errors.append(f"{path}: only main in src/main.blood may provide handlers")
                 break
     limit = MAX_COMMENT_LINES.get(path)
