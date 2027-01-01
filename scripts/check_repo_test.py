@@ -66,7 +66,7 @@ class CheckRepoTest(unittest.TestCase):
             {
                 "src/score.blood": 2,
                 "src/report.blood": 1,
-                "src/lcov.blood": 5,
+                "src/lcov.blood": 4,
                 "src/outline.blood": 2,
                 "src/ranges.blood": 8,
                 "src/main.blood": 3,
@@ -78,8 +78,8 @@ class CheckRepoTest(unittest.TestCase):
         self.assertTrue(check_blood_rules("src/report.blood", "// a\n// b\n"))
         self.assertTrue(check_blood_rules("src/outline.blood", "// a\n// b\n// c\n"))
         self.assertEqual(check_blood_rules("src/outline.blood", "// a\n// b\n"), [])
-        self.assertTrue(check_blood_rules("src/lcov.blood", "// a\n" * 6))
-        self.assertEqual(check_blood_rules("src/lcov.blood", "// a\n" * 5), [])
+        self.assertTrue(check_blood_rules("src/lcov.blood", "// a\n" * 5))
+        self.assertEqual(check_blood_rules("src/lcov.blood", "// a\n" * 4), [])
         self.assertTrue(check_blood_rules("src/ranges.blood", "// a\n" * 9))
         self.assertEqual(check_blood_rules("src/ranges.blood", "// a\n" * 8), [])
         self.assertEqual(check_blood_rules("src/other.blood", text), [])

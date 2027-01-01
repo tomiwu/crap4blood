@@ -206,3 +206,9 @@ test "path_rules selects the rules of a path flavor" {
     assert path_rules(std.path.PathFlavor.Windows) == PathRules.Windows
     assert path_rules(std.path.PathFlavor.Posix) == PathRules.Posix
 }
+
+test "Windows rules match an extended UNC prefix without regard to case" {
+    let root = "\\\\server\\share\\p"
+    assert normalize_path("\\\\?\\unc\\server\\share\\p\\src\\main.blood", root, .Windows) == "src/main.blood"
+    assert slash_file("\\\\?\\UnC\\server\\share\\p\\src\\main.blood", .Windows) == "//server/share/p/src/main.blood"
+}

@@ -88,9 +88,9 @@ priv fn read_text(path: str) -> str needs { std.sys.Fs } fails { CliError } {
     try { std.sys.Fs.read_text(path)? } catch { _ => fail CliError { message: "cannot read $path" } }
 }
 
-priv fn load_hits(lcov: str, root: str) -> Vec<Hit> needs { std.sys.Fs } fails { CliError } {
+priv fn load_hits(lcov: str, root: str, rules: PathRules) -> Vec<Hit> needs { std.sys.Fs } fails { CliError } {
     let text = read_text(lcov)?
-    try { parse_lcov(text, root, path_rules(std.path.host_flavor()))? } catch { LcovError { line } => fail CliError { message: "invalid LCOV in $lcov at line $line" } }
+    try { parse_lcov(text, root, rules)? } catch { LcovError { line } => fail CliError { message: "invalid LCOV in $lcov at line $line" } }
 }
 
 priv fn run_map(project: str, dir: str) -> Result<std.sys.Output, std.sys.IoError> needs { std.sys.Process } {
@@ -165,9 +165,9 @@ pub fn working_dir_text(r: Result<str, std.sys.IoError>) -> str fails { CliError
 }
 
 // LCOV files can have absolute paths, so the project root must be absolute.
-priv fn absolute_root(project: str) -> str needs { std.sys.Fs } fails { CliError } {
+priv fn absolute_root(project: str, rules: PathRules) -> str needs { std.sys.Fs } fails { CliError } {
     let cwd = working_dir_text(try std.sys.Fs.resolve("."))?
-    project_root(cwd, project, path_rules(std.path.host_flavor()))
+    project_root(cwd, project, rules)
 }
 
 pub fn bloodwork_command(project: str, lcov: str, dir: str) -> std.sys.Command {
@@ -227,7 +227,7 @@ priv fn remove_private(path: str) -> () needs { std.sys.Fs } fails { CliError } 
     try { std.sys.Fs.remove_tree(path)? } catch { _ => fail CliError { message: "cannot remove the temporary directory $path" } }
 }
 
-priv fn measured_hits(project: str, dir: str, root: str) -> Vec<Hit> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
+priv fn measured_hits(project: str, dir: str, root: str, rules: PathRules) -> Vec<Hit> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
     let tmp = private_dir()
     create_private(tmp)?
     defer remove_private(tmp)?
@@ -236,21 +236,22 @@ priv fn measured_hits(project: str, dir: str, root: str) -> Vec<Hit> needs { std
     if !path_exists(lcov)? {
         fail CliError { message: "bloodwork wrote no LCOV file" }
     }
-    load_hits(lcov, root)?
+    load_hits(lcov, root, rules)?
 }
 
-priv fn coverage_hits(lcov: Option<str>, project: str, dir: str) -> Vec<Hit> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
-    let root = absolute_root(project)?
+priv fn coverage_hits(lcov: Option<str>, project: str, dir: str, rules: PathRules) -> Vec<Hit> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
+    let root = absolute_root(project, rules)?
     match lcov {
-        .Some(file) => load_hits(file, root)?,
-        .None => measured_hits(project, dir, root)?,
+        .Some(file) => load_hits(file, root, rules)?,
+        .None => measured_hits(project, dir, root, rules)?,
     }
 }
 
 priv fn analyze_project(project: str, lcov: Option<str>, threshold: f64, format: Format) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
+    let rules = path_rules(std.path.host_flavor())
     let dir = source_dir(read_text("$project/package.blood")?)
-    let hits = coverage_hits(lcov, project, dir)?
-    report(project, dir, map_text(run_map(project, dir))?, hits, path_rules(std.path.host_flavor()), threshold, format)?
+    let hits = coverage_hits(lcov, project, dir, rules)?
+    report(project, dir, map_text(run_map(project, dir))?, hits, rules, threshold, format)?
 }
 
 pub fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {

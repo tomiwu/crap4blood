@@ -20,7 +20,7 @@ pub enum PathRules {
 pub fn path_rules(flavor: std.path.PathFlavor) -> PathRules {
     match flavor {
         .Windows => .Windows,
-        _ => .Posix,
+        .Posix => .Posix,
     }
 }
 
@@ -29,27 +29,40 @@ priv struct Split {
     rest: str
 }
 
-priv fn is_drive(path: str) -> bool {
-    path.len() >= 2 && path.byte(1) == 58 && (path.byte(0) | 32) >= 97 && (path.byte(0) | 32) <= 122
+priv fn lower_ascii(b: u8) -> u8 {
+    if b >= 65 && b <= 90 { b + 32 } else { b }
 }
 
-priv fn unc_len(path: str) -> u64 {
+priv fn is_drive(path: str) -> bool {
+    if path.len() < 2 || path.byte(1) != 58 {
+        return false
+    }
+    let letter = lower_ascii(path.byte(0))
+    letter >= 97 && letter <= 122
+}
+
+priv fn unc_prefix(path: str) -> str {
     let parts = path.split("/")
     if path.starts_with("//") && parts.len() > 3 && !parts[2].is_empty() && !parts[3].is_empty() {
-        3 + parts[2].len() + parts[3].len()
+        "//${parts[2]}/${parts[3]}"
     } else {
-        0
+        ""
     }
 }
 
 priv fn split_root(path: str) -> Split {
-    let n = if is_drive(path) { 2 } else { unc_len(path) }
-    Split { prefix: path[0..n].clone(), rest: path[n..path.len()].clone() }
+    let prefix = if is_drive(path) { path[0..2].clone() } else { unc_prefix(path) }
+    let rest = path[prefix.len()..path.len()].clone()
+    Split { prefix, rest }
+}
+
+priv fn extended_unc(path: str) -> bool {
+    fold_case(path, .Windows).starts_with("//?/unc/")
 }
 
 priv fn windows_slashes(path: str) -> str {
     let slashed = path.replace("\\", "/")
-    if slashed.starts_with("//?/UNC/") {
+    if extended_unc(slashed) {
         "//${slashed[8..slashed.len()]}"
     } else if slashed.starts_with("//?/") {
         slashed[4..slashed.len()].clone()
@@ -58,7 +71,6 @@ priv fn windows_slashes(path: str) -> str {
     }
 }
 
-// A path with a drive or a share replaces the base. A rooted path stays on the drive or the share of the base.
 priv fn join_windows(base: str, path: str) -> str {
     if !split_root(path).prefix.is_empty() {
         path.clone()
@@ -87,7 +99,9 @@ const LOWER: str = "abcdefghijklmnopqrstuvwxyz"
 priv fn fold_case(text: str, rules: PathRules) -> str {
     match rules {
         .Posix => text.clone(),
-        .Windows => Vec<u64>.from_fn(26) { i => i }.fold(text.clone()) { acc, i => acc.replace(UPPER[i..i + 1], LOWER[i..i + 1]) },
+        .Windows => Vec<u64>.from_fn(26) { i => i }.fold(text.clone()) { acc, i =>
+            acc.replace(UPPER[i..i + 1], LOWER[i..i + 1])
+        },
     }
 }
 
@@ -122,16 +136,21 @@ pub fn normalize_path(path: str, root: str, rules: PathRules) -> str {
     let base = join_clean(slash_file(root, rules), ".", rules)
     let clean = join_clean(base, lcov_slashes(path, rules), rules)
     let prefix = if base.ends_with("/") { base.clone() } else { "$base/" }
-    if fold_case(clean, rules).starts_with(fold_case(prefix, rules)) { clean[prefix.len()..clean.len()].clone() } else { clean }
+    if fold_case(clean, rules).starts_with(fold_case(prefix, rules)) {
+        clean[prefix.len()..clean.len()].clone()
+    } else {
+        clean
+    }
 }
 
 // A hit gets the spelling of the matching source file, so that the lookup by name works for Windows names.
+priv fn source_spelling(file: str, files: Vec<str>, rules: PathRules) -> str {
+    let key = fold_case(file, rules)
+    files.find { f => fold_case(f, rules) == key } ?? file.clone()
+}
+
 pub fn align_hits(hits: Vec<Hit>, files: Vec<str>, rules: PathRules) -> Vec<Hit> {
-    let names: Map<str, str> = Map.new()
-    for f in files {
-        names.insert(fold_case(f, rules), f.clone())
-    }
-    [Hit { file: names.lookup(fold_case(h.file, rules)) ?? h.file.clone(), line: h.line, hits: h.hits } for h in hits]
+    [Hit { file: source_spelling(h.file, files, rules), line: h.line, hits: h.hits } for h in hits]
 }
 
 priv fn parse_count(text: str, number: u64) -> u64 fails { LcovError } {
