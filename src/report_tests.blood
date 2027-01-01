@@ -21,24 +21,19 @@ test "padding" {
 }
 
 test "rows sort by CRAP, then file, start and name" {
-    let rows: Vec<Scored> = []
-    rows.push(row("b.blood", 1, "b.f", 2, 1.0))
-    rows.push(row("a.blood", 9, "a.g", 2, 1.0))
-    rows.push(row("a.blood", 3, "a.h", 2, 1.0))
-    rows.push(row("a.blood", 3, "a.f", 2, 1.0))
-    rows.push(row("z.blood", 1, "z.x", 3, 0.0))
+    let rows: Vec<Scored> = [
+        row("b.blood", 1, "b.f", 2, 1.0),
+        row("a.blood", 9, "a.g", 2, 1.0),
+        row("a.blood", 3, "a.h", 2, 1.0),
+        row("a.blood", 3, "a.f", 2, 1.0),
+        row("z.blood", 1, "z.x", 3, 0.0),
+    ]
     let s = sort_rows(rows)
-    assert s[0].name == "z.x"
-    assert s[1].name == "a.f"
-    assert s[2].name == "a.h"
-    assert s[3].name == "a.g"
-    assert s[4].name == "b.f"
+    assert [r.name.clone() for r in s] == ["z.x", "a.f", "a.h", "a.g", "b.f"]
 }
 
 test "the table lists columns, failing rows and a summary" {
-    let rows: Vec<Scored> = []
-    rows.push(row("src/a.blood", 3, "p.f", 1, 1.0))
-    rows.push(row("src/a.blood", 10, "p.long_name", 3, 0.5))
+    let rows: Vec<Scored> = [row("src/a.blood", 3, "p.f", 1, 1.0), row("src/a.blood", 10, "p.long_name", 3, 0.5)]
     let text = render_table(rows, 6.0)
     let lines = text.lines()
     assert lines.len() == 4
@@ -49,9 +44,7 @@ test "the table lists columns, failing rows and a summary" {
 }
 
 test "a failing row ends with FAIL" {
-    let rows: Vec<Scored> = []
-    rows.push(row("a", 1, "p.f", 3, 0.0))
-    rows.push(row("a", 5, "p.g", 1, 1.0))
+    let rows: Vec<Scored> = [row("a", 1, "p.f", 3, 0.0), row("a", 5, "p.g", 1, 1.0)]
     let text = render_table(rows, 6.0)
     let lines = text.lines()
     assert lines[1].ends_with("12.00  FAIL")
@@ -60,31 +53,26 @@ test "a failing row ends with FAIL" {
 }
 
 test "a score equal to the threshold fails in the table" {
-    let rows: Vec<Scored> = []
-    rows.push(row("a", 1, "p.f", 6, 1.0))
+    let rows: Vec<Scored> = [row("a", 1, "p.f", 6, 1.0)]
     let text = render_table(rows, 6.0)
     assert text.lines()[1].ends_with("6.00  FAIL")
 }
 
 test "the JSON report has the threshold, the result and the functions" {
-    let rows: Vec<Scored> = []
-    rows.push(row("src/a.blood", 3, "p.f", 1, 1.0))
-    rows.push(row("src/a.blood", 10, "p.g", 3, 0.0))
+    let rows: Vec<Scored> = [row("src/a.blood", 3, "p.f", 1, 1.0), row("src/a.blood", 10, "p.g", 3, 0.0)]
     let text = render_json(rows, 6.0)
     assert text == "{\"threshold\":6.0,\"passed\":false,\"functions\":[{\"name\":\"p.g\",\"file\":\"src/a.blood\",\"start\":10,\"end\":11,\"cc\":3,\"coverage\":0.0,\"crap\":12.0},{\"name\":\"p.f\",\"file\":\"src/a.blood\",\"start\":3,\"end\":4,\"cc\":1,\"coverage\":1.0,\"crap\":1.0}]}\n"
 }
 
 test "the JSON report passes when no score reaches the threshold" {
-    let rows: Vec<Scored> = []
-    rows.push(row("a", 1, "p.f", 2, 1.0))
+    let rows: Vec<Scored> = [row("a", 1, "p.f", 2, 1.0)]
     assert render_json(rows, 6.0).contains("\"passed\":true")
     assert render_json(rows, 2.0).contains("\"passed\":false")
     assert render_json(rows, 2.5).contains("\"passed\":true")
 }
 
 test "the JSON report escapes names and paths" {
-    let rows: Vec<Scored> = []
-    rows.push(row("src/a\"b\\c.blood", 1, "p.q\"uote\nline\ttab", 1, 1.0))
+    let rows: Vec<Scored> = [row("src/a\"b\\c.blood", 1, "p.q\"uote\nline\ttab", 1, 1.0)]
     let text = render_json(rows, 6.0)
     assert text.contains("\"name\":\"p.q\\\"uote\\nline\\ttab\"")
     assert text.contains("\"file\":\"src/a\\\"b\\\\c.blood\"")
@@ -92,8 +80,7 @@ test "the JSON report escapes names and paths" {
 }
 
 test "the JSON report has the same pass result as the table summary" {
-    let rows: Vec<Scored> = []
-    rows.push(row("a", 1, "p.f", 6, 1.0))
+    let rows: Vec<Scored> = [row("a", 1, "p.f", 6, 1.0)]
     assert render_json(rows, 6.0).contains("\"passed\":false")
     assert render_table(rows, 6.0).contains("FAIL 1/1")
 }
