@@ -40,18 +40,14 @@ The default threshold is 6. A function fails when its score is 6 or more.
 | D13 | Development: GitHub issues and the Sandcastle loop on the local box. One worker. No cloud agents. All text is English (ASD-STE100). |
 | D14 | Owner rule (2027-01-01): Claude Code writes the code. The local Cursor CLI with a Grok model checks the style rules in `docs/CODING_STANDARDS.md` and reviews the code. `REVIEW_AGENT=cursor` uses the first available model from `grok-5-high`, `grok-4.7-high`, `gpt-6-luna-medium`. The loop skips models that `agent --list-models` does not list. A failure or stall changes to the next model. This is an exception to the Grok restriction only for the Cursor reviewer in this project. Composer 2.5, fast models and Cursor cloud agents remain prohibited. |
 | D15 | Owner request (2027-01-01 17:06): Claude Code with `claude-opus-5-6` (Claude Opus 5.6) writes the code for the simplification pass. The Cursor CLI reviewer from D14 does not change. |
+| D16 | Owner request (2027-01-01 18:43): the loop agents use the blood-so MCP server (https://blood.so/mcp/) to find idiomatic functional Blood code. The image downloads `blood-so.mjs` from the pinned URL and checks its SHA-256, because the file has no license of its own. The image writes the MCP config for Claude Code (`~/.claude.json`) and for the Cursor CLI (`~/.cursor/mcp.json`). Owner rule (2027-01-01): the implementer is Claude Code with `claude-opus-5-6`. On a Claude usage limit, the Cursor CLI uses `claude-opus-5-6-high`, then `gpt-6.3-astra-high`. The loop returns to Claude Code after the reset. The reviewer stays the Cursor CLI with `grok-5-high` when listed, else `grok-4.7-high`. Never Composer, and no `-fast` model. |
 
 ### Fallback model order
 
 1. Primary agent: Claude Code with `claude-opus-5-6` (see D15). Default reviewer: the local Cursor CLI as in D14. With `REVIEW_AGENT=claude`, the reviewer is Claude Code with `claude-opus-5-5`.
-2. When Claude reaches a usage limit, use the local Cursor CLI in this order:
-   1. `gemini-4-hydrogen-medium`
-   2. `gpt-6-luna-medium`
-   3. `claude-haiku-5-5-medium`
-   4. `gemini-4-neon-medium`
-   5. `gpt-6.1-sol-medium`
-   6. `claude-sonnet-5-5-high`
-   7. `claude-opus-5-5-medium`
+2. When Claude reaches a usage limit, use the local Cursor CLI in this order (D16):
+   1. `claude-opus-5-6-high`
+   2. `gpt-6.3-astra-high`
 3. With `REVIEW_AGENT=claude`, the fallback reviewer is `gpt-6-luna-medium`. When the author is Luna, the reviewer is `gemini-4-hydrogen-medium`.
 4. When the Claude limit resets, the loop returns to Claude Code.
 5. If no fallback model can run, the loop waits for the Claude reset.

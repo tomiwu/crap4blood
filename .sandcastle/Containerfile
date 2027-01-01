@@ -40,6 +40,14 @@ RUN set -eu; \
 COPY scripts/install-bloodwork.sh /tmp/install-bloodwork.sh
 RUN bash /tmp/install-bloodwork.sh /usr/local/bin && rm /tmp/install-bloodwork.sh && rm -rf /root/.cache
 
+# blood.so MCP server (https://blood.so/mcp/): eight read-only tools over the Blood directory.
+# The server file has no license of its own, so the image downloads it and does not keep it in the repository.
+ARG BLOOD_SO_MCP_SHA256=814ca8b202dc1a838af2c5b7396d56460e17193b59801ba53b7466eb361526f8
+RUN mkdir -p /opt/blood-so \
+ && curl -fsSL -o /opt/blood-so/blood-so.mjs https://blood.so/mcp/blood-so.mjs \
+ && echo "${BLOOD_SO_MCP_SHA256}  /opt/blood-so/blood-so.mjs" | sha256sum -c - \
+ && chmod 644 /opt/blood-so/blood-so.mjs
+
 ARG AGENT_UID=1000
 ARG AGENT_GID=1000
 RUN groupmod -o -g $AGENT_GID node && usermod -o -u $AGENT_UID -g $AGENT_GID -d /home/agent -m -l agent node \
@@ -53,3 +61,9 @@ ENV PATH=/home/agent/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bi
 RUN curl -fsSL https://cursor.com/install | bash && /home/agent/.local/bin/agent --version
 
 ENTRYPOINT ["sleep", "infinity"]
+
+# MCP config for both agents in the sandbox. Claude Code reads the user scope in ~/.claude.json.
+# The Cursor CLI reads ~/.cursor/mcp.json. Both files name the same server file.
+RUN printf '%s\n' '{' '  "mcpServers": {' '    "blood-so": { "type": "stdio", "command": "node", "args": ["/opt/blood-so/blood-so.mjs"] }' '  }' '}' > /home/agent/.claude.json \
+ && mkdir -p /home/agent/.cursor \
+ && printf '%s\n' '{' '  "mcpServers": {' '    "blood-so": { "command": "node", "args": ["/opt/blood-so/blood-so.mjs"] }' '  }' '}' > /home/agent/.cursor/mcp.json
