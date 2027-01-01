@@ -144,7 +144,7 @@ def job_names(text):
 
 def matrix_runners(job):
     m = MATRIX_OS.search(job)
-    return [os.strip() for os in m.group(1).split(",") if os.strip()] if m else []
+    return [runner.strip() for runner in m.group(1).split(",") if runner.strip()] if m else []
 
 
 def job_checks(text, job):
@@ -157,21 +157,25 @@ def required_checks(text):
     return [name for job in job_names(text) for name in job_checks(text, job)]
 
 
+def missing_steps(path, job, text, steps):
+    body = job_text(text, job)
+    return [f"{path}: job {job} must have {step.strip()!r}" for step in steps if step not in body]
+
+
 def check_workflow(path, text):
     errors = [f"{path}: job {job} is missing" for job in REQUIRED_JOBS if job not in job_names(text)]
     errors += [f"{path}: job {job} is not allowed" for job in job_names(text) if job not in REQUIRED_JOBS]
     errors += [f"{path}: missing {line.strip()!r}" for line in REQUIRED_WORKFLOW_LINES if line not in text]
     for job in LINUX_JOBS:
-        errors += [f"{path}: job {job} must have {step.strip()!r}" for step in LINUX_STEPS if step not in job_text(text, job)]
+        errors += missing_steps(path, job, text, LINUX_STEPS)
+        if "matrix" in job_text(text, job):
+            errors.append(f"{path}: job {job} must not use a matrix, it changes the check name")
     platforms = job_text(text, PLATFORM_JOB)
-    errors += [f"{path}: job {PLATFORM_JOB} must have {step.strip()!r}" for step in PLATFORM_STEPS if step not in platforms]
+    errors += missing_steps(path, PLATFORM_JOB, text, PLATFORM_STEPS)
     if matrix_runners(platforms) != PLATFORM_RUNNERS:
         errors.append(f"{path}: job {PLATFORM_JOB} must run on the runners {PLATFORM_RUNNERS}")
     if "apt-get" in platforms:
         errors.append(f"{path}: job {PLATFORM_JOB} must not use apt-get")
-    for job in LINUX_JOBS:
-        if "matrix" in job_text(text, job):
-            errors.append(f"{path}: job {job} must not use a matrix, it changes the check name")
     if re.search(r"^\s*(?:- )?if:|\|\| true|\bsecrets\.", text, re.M):
         errors.append(f"{path}: conditional steps, '|| true' and secrets are not allowed")
     return errors
@@ -184,7 +188,11 @@ def job_text(text, job):
 
 
 # The end-to-end scripts that each job must run. e2e-bloodwork.sh needs bloodwork in the same job.
-JOB_SCRIPTS = {"test": {"e2e-bloodwork.sh"}, PLATFORM_JOB: {"e2e.sh", "e2e-bloodwork.sh"}}
+JOB_SCRIPTS = {
+    "test": {"e2e-bloodwork.sh"},
+    "build": {"e2e.sh"},
+    PLATFORM_JOB: {"e2e.sh", "e2e-bloodwork.sh"},
+}
 
 
 def check_e2e_wiring(scripts, precommit_text, ci_text):
@@ -197,7 +205,8 @@ def check_e2e_wiring(scripts, precommit_text, ci_text):
             errors.append(f"{CI_PATH}: does not run scripts/{name}")
     for job, names in JOB_SCRIPTS.items():
         text, wanted = job_text(ci_text, job), names & scripts
-        errors += [f"{CI_PATH}: the {job} job must run scripts/{name}" for name in sorted(wanted) if f"scripts/{name}" not in text]
+        missing = [name for name in sorted(wanted) if f"scripts/{name}" not in text]
+        errors += [f"{CI_PATH}: the {job} job must run scripts/{name}" for name in missing]
         if "e2e-bloodwork.sh" in wanted and "scripts/install-bloodwork.sh" not in text:
             errors.append(f"{CI_PATH}: the {job} job must install bloodwork")
     return errors
@@ -221,8 +230,9 @@ def check_required_checks(ci_text, protect_text, loop_text):
         if have is None or sorted(have) != sorted(want):
             errors.append(f"{name}: {have} are not the checks of the workflow: {want}")
     jobs = PROTECT_JOBS.search(protect_text)
-    if not jobs or jobs.group(1).split() != job_names(ci_text):
-        errors.append(f"scripts/protect-main.sh job check: {jobs and jobs.group(1).split()} are not the jobs of the workflow")
+    found_jobs = jobs.group(1).split() if jobs else None
+    if found_jobs != job_names(ci_text):
+        errors.append(f"scripts/protect-main.sh job check: {found_jobs} are not the jobs of the workflow")
     return errors
 
 
@@ -237,7 +247,8 @@ def check_readme(text):
     section = re.search(r"^## Platforms\n(.*?)(?=^## |\Z)", text, re.M | re.S)
     if not section:
         return ["README.md: the section 'Platforms' is missing"]
-    return [f"README.md: the section 'Platforms' does not name {name!r}" for name in README_PLATFORMS if name not in section.group(1)]
+    missing = [name for name in README_PLATFORMS if name not in section.group(1)]
+    return [f"README.md: the section 'Platforms' does not name {name!r}" for name in missing]
 
 
 def check_self_crap(script_text, files):

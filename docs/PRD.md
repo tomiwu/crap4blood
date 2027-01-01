@@ -24,7 +24,7 @@ The default threshold is 6. A function fails when its score is 6 or more.
 | PS3 | A fine-grained GitHub token for this repository only: `GH_PAT_CRAP4BLOOD`. Permissions: Contents, Issues, Pull requests, Workflows, Administration and Actions, all read and write. |
 | PS4 | Other secrets: `CLAUDE_CODE_OAUTH_TOKEN`, optional `CURSOR_API_KEY`, and the host-only `LOOP_WEBHOOK_URL` and `LOOP_WEBHOOK_KEY`. |
 | PS5 | One pure-Blood package. No external package dependencies. Blood 0.0.25 and Clang 16 or later. |
-| PS6 | Required CI checks: `check`, `lint`, `test`, `build`, `crap` (all on `ubuntu-24.04`) and `platforms (macos-15)`. The job `platforms` uses a matrix with the runners that `setup-blood` supports: Linux x86-64 and macOS arm64. Every function must have CRAP below 6. No step skips a check when a file or tool is missing. Blood has no formatter, so there is no format job. |
+| PS6 | Required CI checks: `check`, `lint`, `test`, `build`, `crap` (all on `ubuntu-24.04`) and `platforms (macos-15)`. The job `platforms` uses a matrix with `fail-fast: false` and the runner `macos-15`. The matrix can add another runner when `setup-blood` supports it. Every function must have CRAP below 6. No step skips a check when a file or tool is missing. Blood has no formatter, so there is no format job. |
 | D1 | Scope of v1: CRAP score only. Other analyses are later work. |
 | D2 | Complexity comes from the `cc` field of `blood map . --outline --json`. Separate counting of `?` and `??` is later work. |
 | D3 | By default, run bloodwork to get coverage. The `--lcov FILE` option reads an existing LCOV file and does not run tests. |

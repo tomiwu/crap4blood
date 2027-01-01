@@ -169,10 +169,12 @@ class CheckRepoTest(unittest.TestCase):
         ]:
             with self.subTest(old=old):
                 self.assertTrue(check_required_checks(CI_TEXT, protect.replace(old, new, 1), loop))
-        self.assertTrue(check_required_checks(CI_TEXT, protect.replace("build crap platforms; do", "build crap platforms other; do"), loop))
+        extra = protect.replace("build crap platforms; do", "build crap platforms other; do")
+        self.assertTrue(check_required_checks(CI_TEXT, extra, loop))
         self.assertTrue(check_required_checks(CI_TEXT, protect, loop.replace('"platforms (macos-15)"', '"platforms"', 1)))
         self.assertTrue(check_required_checks(CI_TEXT, protect, loop.replace('"crap", ', "", 1)))
-        self.assertTrue(check_required_checks(CI_TEXT.replace("os: [macos-15]", "os: [macos-15, macos-16]"), protect, loop))
+        two = CI_TEXT.replace("os: [macos-15]", "os: [macos-15, macos-16]")
+        self.assertTrue(check_required_checks(two, protect, loop))
         self.assertTrue(check_required_checks(CI_TEXT, "", loop))
         self.assertTrue(check_required_checks(CI_TEXT, protect, ""))
 
@@ -180,7 +182,11 @@ class CheckRepoTest(unittest.TestCase):
         readme = (ROOT / README).read_text(encoding="utf-8")
         self.assertEqual(check_readme(readme), [])
         self.assertTrue(check_readme(readme.replace("## Platforms", "## Other", 1)))
-        for name in ["Linux x86-64", "macOS 15", "Linux arm64", "WSL2", "native Windows", "--lcov FILE", "crap4blood.exe", "macOS on Intel"]:
+        names = [
+            "Linux x86-64", "macOS 15", "Apple Silicon", "Linux arm64", "install.sh", "WSL2",
+            "native Windows", "--lcov FILE", "crap4blood.exe", "macOS on Intel",
+        ]
+        for name in names:
             with self.subTest(name=name):
                 self.assertTrue(check_readme(readme.replace(name, "x")))
 
@@ -207,7 +213,12 @@ class CheckRepoTest(unittest.TestCase):
         platforms = job_text(ci, "platforms")
         for name in ["scripts/e2e.sh", "scripts/e2e-bloodwork.sh", "scripts/install-bloodwork.sh"]:
             with self.subTest(name=name):
-                self.assertTrue(check_e2e_wiring(both, pre, ci.replace(platforms, platforms.replace(name, "scripts/none.sh"))))
+                gone = ci.replace(platforms, platforms.replace(name, "scripts/none.sh"))
+                self.assertTrue(check_e2e_wiring(both, pre, gone))
+        build = job_text(ci, "build")
+        self.assertIn("scripts/e2e.sh", build)
+        gone = ci.replace(build, build.replace("scripts/e2e.sh", "scripts/none.sh"))
+        self.assertTrue(check_e2e_wiring(both, pre, gone))
 
     def test_e2e_bloodwork_needs_bloodwork_in_the_test_job(self):
         pre = "bash scripts/e2e-bloodwork.sh x\n"

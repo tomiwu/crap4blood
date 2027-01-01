@@ -33,7 +33,11 @@ expect_exit() {
 
 # snapshot DIRECTORY: every path and every file checksum. sha256sum is a GNU command, so Python computes the checksums.
 checksum="$tmp/checksum.py"
-printf 'import hashlib, sys\nfor p in sys.argv[1:]:\n    print(hashlib.sha256(open(p, "rb").read()).hexdigest(), p)\n' >"$checksum"
+cat >"$checksum" <<'PY'
+import hashlib, sys
+for p in sys.argv[1:]:
+    print(hashlib.sha256(open(p, "rb").read()).hexdigest(), p)
+PY
 snapshot() {
   (cd "$1" && find . | LC_ALL=C sort && find . -type f -exec python3 -I "$checksum" {} + | LC_ALL=C sort)
 }
