@@ -17,11 +17,7 @@ priv fn render_row(r: Vec<str>, widths: Vec<u64>) -> str {
 }
 
 pub fn sort_rows(rows: Vec<Scored>) -> Vec<Scored> {
-    let out = rows.clone()
-    out.sort_by { (a: Scored, b: Scored) -> std.Ordering =>
-        b.crap.cmp(a.crap).then(a.file.cmp(b.file)).then(a.start.cmp(b.start)).then(a.name.cmp(b.name))
-    }
-    out
+    rows.clone().sorted_by_key { r => (std.Reverse.new(r.crap), r.file.clone(), r.start, r.name.clone()) }
 }
 
 pub fn summary(rows: Vec<Scored>, threshold: f64) -> str {
@@ -33,16 +29,18 @@ pub fn summary(rows: Vec<Scored>, threshold: f64) -> str {
     }
 }
 
+priv fn table_row(r: Scored, threshold: f64) -> Vec<str> {
+    let coverage = "${fixed(r.coverage * 100.0, 10, 1)}%"
+    let mark = if exceeds(r.crap, threshold) { "  FAIL" } else { "" }
+    [r.file.clone(), "${r.start}", r.name.clone(), "${r.cc}", coverage, fixed(r.crap, 100, 2), mark]
+}
+
 pub fn render_table(rows: Vec<Scored>, threshold: f64) -> str {
-    let sorted = sort_rows(rows)
-    let table: Vec<Vec<str>> = [["FILE", "LINE", "FUNCTION", "CC", "COV", "CRAP", ""]]
-    for r in sorted {
-        let coverage = "${fixed(r.coverage * 100.0, 10, 1)}%"
-        let mark = if exceeds(r.crap, threshold) { "  FAIL" } else { "" }
-        table.push([r.file.clone(), "${r.start}", r.name.clone(), "${r.cc}", coverage, fixed(r.crap, 100, 2), mark])
-    }
-    let widths = Vec<u64>.from_fn(6) { i => table.fold(0u64) { acc, row => std.num.max(acc, row[i].len()) } }
-    "${std.text.join([render_row(row, widths) for row in table], "")}${summary(sorted, threshold)}"
+    let header: Vec<str> = ["FILE", "LINE", "FUNCTION", "CC", "COV", "CRAP", ""]
+    let table = [table_row(r, threshold) for r in sort_rows(rows)]
+    let widths = [table.fold(header[i].len()) { acc, row => std.num.max(acc, row[i].len()) } for i in 0..6]
+    let body = std.text.join([render_row(row, widths) for row in table], "")
+    "${render_row(header, widths)}$body${summary(rows, threshold)}"
 }
 
 @derive(Copy, Eq, Show)
