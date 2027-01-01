@@ -30,6 +30,14 @@ Recent commits: run `git log --oneline -10`.
 - If you find an agent error, fix it and shift left. Add a check at the earliest point that catches the same class of error. Show that the check fails without the fix.
 - If you cannot continue, write the reason with `gh issue comment {{ISSUE}}`.
 
+# Blood MCP server
+
+The sandbox has the blood-so MCP server from https://blood.so/mcp/. It gives eight read-only tools over the Blood directory.
+Before you write code, use `find_examples`, `search_blood` and `get_project` to find idiomatic functional Blood code and the APIs of the standard library and of packages.
+Prefer pure functions, immutable data, expressions, and `map`, `filter`, `fold` and comprehensions where Blood has them.
+In the commit message, add a section `## Blood MCP` that cites each example, project or API that you used, with its link. If the tools are not available, write that in the same section.
+The host copies the commit message into the pull request body.
+
 When you are done, output:
 
 <promise>COMPLETE</promise>

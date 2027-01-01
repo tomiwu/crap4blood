@@ -26,4 +26,11 @@ The host pushes and opens the PR. The host squash-merges when all required check
 
 If you find an agent error: Fix this and shift left. What could have caught this before I did? Add that, and show me that it fails without your fix.
 
+# Blood MCP server
+
+The sandbox has the blood-so MCP server from https://blood.so/mcp/. It gives eight read-only tools over the Blood directory.
+Before you change code, use `find_examples`, `search_blood` and `get_project` to find idiomatic functional Blood code and the APIs of the standard library and of packages.
+Prefer pure functions, immutable data, expressions, and `map`, `filter`, `fold` and comprehensions where Blood has them.
+When you commit, add a section `## Blood MCP` that cites each example, project or API that you used, with its link. If the tools are not available, write that in the same section.
+
 Once complete, output <promise>COMPLETE</promise>.
