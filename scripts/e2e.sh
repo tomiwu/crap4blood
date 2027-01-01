@@ -90,6 +90,17 @@ diff -u "$fixtures/sample.expected.json" "$tmp/out" || { echo "e2e FAIL: JSON di
 python3 -I -m json.tool "$tmp/out" >/dev/null || { echo "e2e FAIL: JSON is not valid" >&2; exit 1; }
 expect_exit 0 "--json, all functions pass" "$bin" tests/sample --lcov "$fixtures/sample-full.lcov" --json
 grep -q '"passed":true' "$tmp/out" || { echo "e2e FAIL: JSON does not pass" >&2; exit 1; }
+# --summary writes totals and the worst function. The exit code is the same as for the full report.
+expect_exit 1 "--summary, failing function" "$bin" tests/sample --lcov "$fixtures/sample.lcov" --summary
+diff -u "$fixtures/sample-summary.expected" "$tmp/out" || { echo "e2e FAIL: summary differs" >&2; exit 1; }
+expect_exit 1 "--summary --json, failing function" "$bin" tests/sample --lcov "$fixtures/sample.lcov" --summary --json
+diff -u "$fixtures/sample-summary.expected.json" "$tmp/out" || { echo "e2e FAIL: JSON summary differs" >&2; exit 1; }
+expect_exit 0 "--summary, all functions pass" "$bin" tests/sample --lcov "$fixtures/sample-full.lcov" --summary
+grep -qx 'failed: 0' "$tmp/out" || { echo "e2e FAIL: the summary has failures" >&2; exit 1; }
+expect_exit 0 "--summary --json, all functions pass" "$bin" tests/sample --lcov "$fixtures/sample-full.lcov" --summary --json
+grep -q '"passed":true,"summary":' "$tmp/out" || { echo "e2e FAIL: the JSON summary does not pass" >&2; exit 1; }
+expect_exit 2 "--summary, malformed LCOV" "$bin" tests/sample --lcov "$fixtures/sample-malformed.lcov" --summary
+[ ! -s "$tmp/out" ] || { echo "e2e FAIL: a tool error wrote a report" >&2; exit 1; }
 # The score 20 of sample.untested is a boundary: a score equal to the threshold fails.
 for format in "" "--json"; do
   expect_exit 1 "--threshold 20 $format (score equals threshold)" "$bin" tests/sample --lcov "$fixtures/sample.lcov" --threshold 20 $format

@@ -1,0 +1,1 @@
+{"threshold":6.0,"passed":false,"summary":{"functions":6,"passed":5,"failed":1,"average_crap":4.5,"worst":{"name":"sample.untested","file":"src/main.blood","start":15,"end":23,"cc":4,"coverage":0.0,"crap":20.0}}}

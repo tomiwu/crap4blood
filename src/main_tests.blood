@@ -18,21 +18,27 @@ test "parses help and version before other arguments" {
 }
 
 test "parses a project and an LCOV file" {
-    assert parse_args(["--lcov", "c.info"])? == .Run { project: ".", lcov: .Some("c.info"), threshold: 6.0, format: .Table }
-    assert parse_args(["p", "--lcov", "c.info"])? == .Run { project: "p", lcov: .Some("c.info"), threshold: 6.0, format: .Table }
-    assert parse_args(["--lcov", "c.info", "p"])? == .Run { project: "p", lcov: .Some("c.info"), threshold: 6.0, format: .Table }
+    assert parse_args(["--lcov", "c.info"])? == .Run { project: ".", lcov: .Some("c.info"), threshold: 6.0, format: .Table, view: .Full }
+    assert parse_args(["p", "--lcov", "c.info"])? == .Run { project: "p", lcov: .Some("c.info"), threshold: 6.0, format: .Table, view: .Full }
+    assert parse_args(["--lcov", "c.info", "p"])? == .Run { project: "p", lcov: .Some("c.info"), threshold: 6.0, format: .Table, view: .Full }
 }
 
 test "without --lcov the command measures the coverage itself" {
-    assert parse_args([])? == .Run { project: ".", lcov: .None, threshold: 6.0, format: .Table }
-    assert parse_args(["p"])? == .Run { project: "p", lcov: .None, threshold: 6.0, format: .Table }
-    assert parse_args(["--json", "p", "--threshold", "3"])? == .Run { project: "p", lcov: .None, threshold: 3.0, format: .Json }
+    assert parse_args([])? == .Run { project: ".", lcov: .None, threshold: 6.0, format: .Table, view: .Full }
+    assert parse_args(["p"])? == .Run { project: "p", lcov: .None, threshold: 6.0, format: .Table, view: .Full }
+    assert parse_args(["--json", "p", "--threshold", "3"])? == .Run { project: "p", lcov: .None, threshold: 3.0, format: .Json, view: .Full }
 }
 
 test "parses the threshold and the JSON flag" {
-    assert parse_args(["--lcov", "c", "--json"])? == .Run { project: ".", lcov: .Some("c"), threshold: 6.0, format: .Json }
-    assert parse_args(["--threshold", "2.5", "--lcov", "c"])? == .Run { project: ".", lcov: .Some("c"), threshold: 2.5, format: .Table }
-    assert parse_args(["p", "--json", "--lcov", "c", "--threshold", "10"])? == .Run { project: "p", lcov: .Some("c"), threshold: 10.0, format: .Json }
+    assert parse_args(["--lcov", "c", "--json"])? == .Run { project: ".", lcov: .Some("c"), threshold: 6.0, format: .Json, view: .Full }
+    assert parse_args(["--threshold", "2.5", "--lcov", "c"])? == .Run { project: ".", lcov: .Some("c"), threshold: 2.5, format: .Table, view: .Full }
+    assert parse_args(["p", "--json", "--lcov", "c", "--threshold", "10"])? == .Run { project: "p", lcov: .Some("c"), threshold: 10.0, format: .Json, view: .Full }
+}
+
+test "parses the summary flag with each format" {
+    assert parse_args(["--summary"])? == .Run { project: ".", lcov: .None, threshold: 6.0, format: .Table, view: .Summary }
+    assert parse_args(["--summary", "p", "--json"])? == .Run { project: "p", lcov: .None, threshold: 6.0, format: .Json, view: .Summary }
+    assert usage_fails(["--summary=1"])
 }
 
 test "rejects a bad threshold, unknown options and extra arguments" {
@@ -61,12 +67,12 @@ test "reports the first wrong argument from left to right" {
 }
 
 test "an option takes the next argument as its value and the last value wins" {
-    assert parse_args(["--lcov", "--json"])? == .Run { project: ".", lcov: .Some("--json"), threshold: 6.0, format: .Table }
-    assert parse_args(["--lcov", "a", "--lcov", "b", "--threshold", "2", "--threshold", "3"])? == .Run { project: ".", lcov: .Some("b"), threshold: 3.0, format: .Table }
+    assert parse_args(["--lcov", "--json"])? == .Run { project: ".", lcov: .Some("--json"), threshold: 6.0, format: .Table, view: .Full }
+    assert parse_args(["--lcov", "a", "--lcov", "b", "--threshold", "2", "--threshold", "3"])? == .Run { project: ".", lcov: .Some("b"), threshold: 3.0, format: .Table, view: .Full }
 }
 
 test "the usage text names the new options" {
-    assert usage_text().contains("[--threshold N] [--json]")
+    assert usage_text().contains("[--threshold N] [--json] [--summary]\n")
 }
 
 test "rejects wrong arguments" {
@@ -121,35 +127,53 @@ fn hits_of(lines: str) -> Vec<Hit> {
     parse_lcov("SF:src/a.blood\n${lines}end_of_record\n", "/p", .Posix) ?? []
 }
 
-fn built(lines: str, threshold: f64, format: Format) -> Report fails { CliError, OutlineError } {
+fn built(lines: str, threshold: f64, format: Format, view: View) -> Report fails { CliError, OutlineError } {
     let sources: Vec<Source> = [Source { file: "src/a.blood", text: source_text() }]
-    build_report(parse_outline(outline_json())?, sources, hits_of(lines), .Posix, threshold, format)?
+    build_report(parse_outline(outline_json())?, sources, hits_of(lines), .Posix, threshold, format, view)?
 }
 
 test "build_report renders the table and returns 0 when all functions pass" {
-    let r = built("DA:3,1\nDA:4,1\nDA:5,1\nDA:7,1\nDA:8,1\nDA:9,1\n", 6.0, .Table)?
+    let r = built("DA:3,1\nDA:4,1\nDA:5,1\nDA:7,1\nDA:8,1\nDA:9,1\n", 6.0, .Table, .Full)?
     assert r.code == 0
     assert r.text.lines()[0].starts_with("FILE")
     assert r.text.contains("PASS 2 functions")
 }
 
 test "build_report renders JSON and returns the same exit code as the table" {
-    let json = built("DA:3,1\nDA:4,1\nDA:5,1\n", 6.0, .Json)?
+    let json = built("DA:3,1\nDA:4,1\nDA:5,1\n", 6.0, .Json, .Full)?
     assert json.code == 1
     assert json.text.starts_with("{\"threshold\":6.0,\"passed\":false,\"functions\":[")
     assert json.text.contains("\"start\":7,\"end\":9,\"cc\":4,\"coverage\":0.0,\"crap\":20.0")
     assert !json.text.contains("FILE")
-    assert built("DA:3,1\nDA:4,1\nDA:5,1\n", 6.0, .Table)?.code == 1
+    assert built("DA:3,1\nDA:4,1\nDA:5,1\n", 6.0, .Table, .Full)?.code == 1
 }
 
 test "build_report uses the threshold for the exit code in both formats" {
     let all = "DA:3,1\nDA:4,1\nDA:5,1\nDA:7,1\nDA:8,1\nDA:9,1\n"
-    assert [built(all, 4.0, f)?.code for f in [Format.Table, Format.Json]] == [1, 1]
-    assert [built(all, 4.5, f)?.code for f in [Format.Table, Format.Json]] == [0, 0]
+    assert [built(all, 4.0, f, .Full)?.code for f in [Format.Table, Format.Json]] == [1, 1]
+    assert [built(all, 4.5, f, .Full)?.code for f in [Format.Table, Format.Json]] == [0, 0]
+}
+
+test "the summary gives the same exit code as the full report" {
+    let lines = "DA:7,1\nDA:8,1\nDA:9,1\n"
+    for view in [View.Full, View.Summary] {
+        assert [built(lines, 4.0, f, view)?.code for f in [Format.Table, Format.Json]] == [1, 1]
+        assert [built(lines, 4.5, f, view)?.code for f in [Format.Table, Format.Json]] == [0, 0]
+    }
+}
+
+test "report prints only the summary" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        setup_project()?
+        assert report("/p", "src", outline_json(), hits_of("DA:3,1\n"), .Posix, 6.0, .Table, .Summary)? == 1
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert out.starts_with("functions: 2\npassed: 1\nfailed: 1\n")
+        assert !out.contains("FILE")
+    }
 }
 
 test "build_report rejects a function without a source" {
-    let r = try build_report(parse_outline(outline_json())?, [], hits_of(""), .Posix, 6.0, .Table)
+    let r = try build_report(parse_outline(outline_json())?, [], hits_of(""), .Posix, 6.0, .Table, .Full)
     assert r is .Err(e) && e.message.contains("NoSource")
 }
 
@@ -157,7 +181,7 @@ test "report prints the table and returns 0 when all functions pass" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         setup_project()?
         let hits = hits_of("DA:3,1\nDA:4,1\nDA:5,1\nDA:7,1\nDA:8,1\nDA:9,1\n")
-        assert report("/p", "src", outline_json(), hits, .Posix, 6.0, .Table)? == 0
+        assert report("/p", "src", outline_json(), hits, .Posix, 6.0, .Table, .Full)? == 0
         let out = std.sys.Stdio.Capture.stdout_text()?
         assert out.lines()[0].starts_with("FILE")
         assert out.contains("PASS 2 functions")
@@ -168,7 +192,7 @@ test "report prints JSON and gives the same exit code as the table" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         setup_project()?
         let hits = hits_of("DA:3,1\nDA:4,1\nDA:5,1\n")
-        assert report("/p", "src", outline_json(), hits, .Posix, 6.0, .Json)? == 1
+        assert report("/p", "src", outline_json(), hits, .Posix, 6.0, .Json, .Full)? == 1
         let out = std.sys.Stdio.Capture.stdout_text()?
         assert out.starts_with("{\"threshold\":6.0,\"passed\":false,\"functions\":[")
         assert out.contains("\"name\":\"p.g\"")
@@ -181,10 +205,10 @@ test "report uses the threshold for the exit code in both formats" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         setup_project()?
         let hits = hits_of("DA:3,1\nDA:4,1\nDA:5,1\nDA:7,1\nDA:8,1\nDA:9,1\n")
-        assert report("/p", "src", outline_json(), hits, .Posix, 4.0, .Table)? == 1
-        assert report("/p", "src", outline_json(), hits, .Posix, 4.0, .Json)? == 1
-        assert report("/p", "src", outline_json(), hits, .Posix, 4.5, .Table)? == 0
-        assert report("/p", "src", outline_json(), hits, .Posix, 4.5, .Json)? == 0
+        assert report("/p", "src", outline_json(), hits, .Posix, 4.0, .Table, .Full)? == 1
+        assert report("/p", "src", outline_json(), hits, .Posix, 4.0, .Json, .Full)? == 1
+        assert report("/p", "src", outline_json(), hits, .Posix, 4.5, .Table, .Full)? == 0
+        assert report("/p", "src", outline_json(), hits, .Posix, 4.5, .Json, .Full)? == 0
     }
 }
 
@@ -192,14 +216,14 @@ test "report returns 1 when a function fails" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         setup_project()?
         let hits = hits_of("DA:3,1\nDA:4,1\nDA:5,1\n")
-        assert report("/p", "src", outline_json(), hits, .Posix, 6.0, .Table)? == 1
+        assert report("/p", "src", outline_json(), hits, .Posix, 6.0, .Table, .Full)? == 1
         let out = std.sys.Stdio.Capture.stdout_text()?
         assert out.contains("FAIL 1/2 functions")
     }
 }
 
 fn report_fails(json: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
-    let r = try report("/p", "src", json, hits_of(""), .Posix, 6.0, .Table)
+    let r = try report("/p", "src", json, hits_of(""), .Posix, 6.0, .Table, .Full)
     r.is_err()
 }
 
@@ -232,7 +256,7 @@ test "report excludes nested packages" {
         std.sys.write_text("/p/src/m/package.blood", "Package { name: \"m\", src: \"src\" }\n")?
         let json = "{\"outline\":[{\"name\":\"p.f\",\"file\":\"src/a.blood\",\"kind\":\"fn\",\"cc\":1},{\"name\":\"n.x\",\"file\":\"src/sub/x.blood\",\"kind\":\"fn\",\"cc\":9},{\"name\":\"m.y\",\"file\":\"src/m/src/y.blood\",\"kind\":\"fn\",\"cc\":9}]}"
         let hits = hits_of("DA:3,1\nDA:4,1\nDA:5,1\n")
-        assert report("/p", "src", json, hits, .Posix, 6.0, .Table)? == 0
+        assert report("/p", "src", json, hits, .Posix, 6.0, .Table, .Full)? == 0
     }
 }
 
@@ -448,7 +472,7 @@ test "report matches Windows coverage paths without regard to case" {
         let json = "{\"outline\":[{\"name\":\"p.f\",\"file\":\"src\\\\a.blood\",\"kind\":\"fn\",\"cc\":1}]}"
         let lcov = "SF:c:/WORK/p/SRC/A.blood\nDA:3,1\nDA:4,1\nDA:5,1\nend_of_record\n"
         let hits = parse_lcov(lcov, "C:\\work\\p", .Windows)?
-        assert report("/p", "src", json, hits, .Windows, 6.0, .Json)? == 0
+        assert report("/p", "src", json, hits, .Windows, 6.0, .Json, .Full)? == 0
         let out = std.sys.Stdio.Capture.stdout_text()?
         assert out.contains("\"file\":\"src/a.blood\"")
         assert out.contains("\"coverage\":1.0")
@@ -460,7 +484,7 @@ test "report does not match Windows coverage paths of another drive" {
         setup_project()?
         let json = "{\"outline\":[{\"name\":\"p.f\",\"file\":\"src/a.blood\",\"kind\":\"fn\",\"cc\":1}]}"
         let hits = parse_lcov("SF:D:\\work\\p\\src\\a.blood\nDA:3,1\nend_of_record\n", "C:\\work\\p", .Windows)?
-        assert report("/p", "src", json, hits, .Windows, 6.0, .Json)? == 0
+        assert report("/p", "src", json, hits, .Windows, 6.0, .Json, .Full)? == 0
         assert std.sys.Stdio.Capture.stdout_text()?.contains("\"coverage\":0.0")
     }
 }
