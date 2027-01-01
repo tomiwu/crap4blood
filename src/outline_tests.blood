@@ -36,6 +36,11 @@ test "source dir comes from the manifest" {
     assert source_dir("Package {\n    name: \"x\"\n    src: \"lib\",\n}\n") == "lib"
 }
 
+test "source dir ignores a leading byte order mark" {
+    assert source_dir("\u{FEFF}src: \"lib\"\n") == "lib"
+    assert source_dir("\u{FEFF}Package {\n    src: \"lib\"\n}\n") == "lib"
+}
+
 test "source dir defaults to the package root" {
     assert source_dir("Package { name: \"x\" }\n") == "."
     assert source_dir("Package {\n    src: \"\"\n}\n") == "."

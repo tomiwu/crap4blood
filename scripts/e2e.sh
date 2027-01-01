@@ -59,6 +59,24 @@ for spelling in "$root/src/main.blood" "./src/main.blood" "../sample/src/main.bl
   diff -u "$fixtures/sample.expected" "$tmp/out" || { echo "e2e FAIL: $spelling: table differs" >&2; exit 1; }
 done
 
+# A leading UTF-8 byte order mark in the manifest, the sources and the LCOV file changes nothing. A UTF-16 LCOV file is
+# an error with exit code 2 and no trap.
+bom="$tmp/bom"
+cp -r tests/sample "$bom"
+for file in "$bom/package.blood" "$bom"/src/*.blood; do
+  printf '\357\273\277' | cat - "$file" >"$file.new" && mv "$file.new" "$file"
+done
+printf '\357\273\277' | cat - "$fixtures/sample.lcov" >"$tmp/bom.lcov"
+expect_exit 1 "BOM in manifest, sources and LCOV" "$bin" "$bom" --lcov "$tmp/bom.lcov"
+diff -u "$fixtures/sample.expected" "$tmp/out" || { echo "e2e FAIL: BOM: table differs" >&2; exit 1; }
+sed -e '1d' "$fixtures/sample.lcov" | { printf '\357\273\277'; cat; } >"$tmp/bom-sf.lcov"
+expect_exit 1 "BOM before the first SF record, JSON" "$bin" "$bom" --lcov "$tmp/bom-sf.lcov" --json
+diff -u "$fixtures/sample.expected.json" "$tmp/out" || { echo "e2e FAIL: BOM: JSON differs" >&2; exit 1; }
+python3 -I -c 'import sys; sys.stdout.buffer.write(open(sys.argv[1], encoding="utf-8").read().encode("utf-16"))' \
+  "$fixtures/sample.lcov" >"$tmp/utf16.lcov"
+expect_exit 2 "UTF-16 LCOV file" "$bin" tests/sample --lcov "$tmp/utf16.lcov"
+! grep -qi 'trap' "$tmp/err" || { echo "e2e FAIL: UTF-16 LCOV file caused a trap" >&2; exit 1; }
+
 # A path that has the right file name in the wrong directory must not match: the coverage is 0 and no function passes.
 sed -e 's|^SF:.*|SF:other/main.blood|' "$fixtures/sample.lcov" >"$tmp/other.lcov"
 expect_exit 1 "LCOV path of another directory" "$bin" tests/sample --lcov "$tmp/other.lcov"

@@ -212,3 +212,22 @@ test "Windows rules match an extended UNC prefix without regard to case" {
     assert normalize_path("\\\\?\\unc\\server\\share\\p\\src\\main.blood", root, .Windows) == "src/main.blood"
     assert slash_file("\\\\?\\UnC\\server\\share\\p\\src\\main.blood", .Windows) == "//server/share/p/src/main.blood"
 }
+
+test "a leading byte order mark does not change the hits" {
+    let body = "SF:src/a.blood\nDA:1,3\nDA:2,0\nend_of_record\n"
+    for text in ["TN:\n$body", body, "TN:\r\n${body.replace("\n", "\r\n")}"] {
+        let hits = parse_lcov("\u{FEFF}$text", "/p", .Posix)?
+        let plain = parse_lcov(text, "/p", .Posix)?
+        assert hits.len() == plain.len()
+        assert hits[0].file == plain[0].file
+        assert hits[0].line == plain[0].line
+        assert hits[0].hits == plain[0].hits
+        assert hits[1].line == plain[1].line
+        assert hits[1].hits == plain[1].hits
+    }
+}
+
+test "a U+FEFF character after the first line is not removed" {
+    assert rejects("TN:\n\u{FEFF}SF:a\nDA:1,1\n")
+    assert rejects("\u{FEFF}\u{FEFF}SF:a\nDA:1,1\n")
+}
