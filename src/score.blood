@@ -42,8 +42,15 @@ pub fn count_failures(rows: Vec<Scored>, threshold: f64) -> u64 {
     rows.count { r => exceeds(r.crap, threshold) }
 }
 
+priv fn file_ranges(file: str, table: Vec<(str, Vec<FnRange>)>) -> Vec<FnRange> fails { RangeError } {
+    let found: Option<Vec<FnRange>> = table.fold(.None) { acc, pair =>
+        if pair.0 == file { .Some(pair.1.clone()) } else { acc }
+    }
+    found ?? fail RangeError.NoSource { file: file.clone() }
+}
+
 priv fn score_def(d: Def, table: Vec<(str, Vec<FnRange>)>, hits: Vec<Hit>) -> Scored fails { RangeError } {
-    let .Some((_, ranges)) = table.find { t => t.0 == d.file } else { fail RangeError.NoSource { file: d.file.clone() } }
+    let ranges = file_ranges(d.file, table)?
     let r = find_range(d.name, ranges)?
     let coverage = fraction(function_cov(hits, d.file, r))
     Scored { name: d.name.clone(), file: d.file.clone(), start: r.start, end: r.end, cc: d.cc, coverage, crap: crap_score(d.cc, coverage) }

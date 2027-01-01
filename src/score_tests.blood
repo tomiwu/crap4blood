@@ -113,6 +113,14 @@ test "analyze takes each range from the source file of the function" {
     assert [r.coverage for r in rows] == [0.0, 1.0]
 }
 
+test "analyze uses the last source when two sources have the same file" {
+    let first = Source { file: "src/a.blood", text: "namespace p\n\npub fn f() -> u8 {\n    1\n}\n" }
+    let last = Source { file: "src/a.blood", text: "namespace p\n\n\npub fn f() -> u8 {\n    1\n}\n" }
+    let none: Vec<Hit> = []
+    let rows = analyze([src_def("p.f", 1)], [first, last], none)?
+    assert rows[0].start == 4
+}
+
 fn threshold_fails(text: str) -> bool {
     let r = try parse_threshold(text)
     r.is_err()
