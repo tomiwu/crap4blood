@@ -1,12 +1,10 @@
 namespace crap4blood
 
-// Malformed LCOV input. `line` is the 1-based line of the bad record.
 @derive(Copy, Show)
 pub struct LcovError {
     line: u64
 }
 
-// One `DA:` record. A file can have several records for the same line.
 pub struct Hit {
     file: str
     line: u64
@@ -21,14 +19,12 @@ priv fn slashes(path: str, windows: bool) -> str {
     if windows { path.replace("\\", "/") } else { path.clone() }
 }
 
-// The absolute root of `project`, from the working directory `cwd`. On Windows, a backslash is a separator and
-// the root has forward slashes. On other systems, a backslash can be part of a file name and stays.
+// A backslash is a separator only on Windows. On other systems it can be part of a file name.
 pub fn project_root(cwd: str, project: str, windows: bool) -> str {
     std.path.normalize(std.path.join(slashes(cwd, windows), slashes(project, windows)))
 }
 
-// Make a path relative to the project root. A relative path starts at the root. A backslash is a separator. The `.`
-// and `..` parts go first, so `/root/../other/a` stays outside the root. A path outside the root stays absolute.
+// The `..` parts go first, so `/root/../other/a` stays outside the root.
 pub fn normalize_path(path: str, root: str) -> str {
     let clean = std.path.normalize(std.path.join(root, path.replace("\\", "/")))
     let prefix = root_prefix(root)
@@ -39,52 +35,39 @@ priv fn parse_count(text: str, number: u64) -> u64 fails { LcovError } {
     try { std.num.parse_u64(text.trim())? } catch { _ => fail LcovError { line: number } }
 }
 
-// Read `line,hits[,checksum]` of a `DA:` record.
-priv fn parse_da(rest: str, number: u64) -> (u64, u64) fails { LcovError } {
-    let parts = rest.split(",")
-    if parts.len() < 2 || parts.len() > 3 {
-        fail LcovError { line: number }
-    }
-    let line = parse_count(parts[0], number)?
-    if line < 1 {
-        fail LcovError { line: number }
-    }
-    (line, parse_count(parts[1], number)?)
-}
-
 priv fn parse_sf(rest: str, root: str, number: u64) -> str fails { LcovError } {
-    if rest.trim().is_empty() {
-        fail LcovError { line: number }
-    }
+    if rest.trim().is_empty() { fail LcovError { line: number } }
     normalize_path(rest.trim(), root)
 }
 
-priv fn parse_hit(rest: str, current: str, number: u64) -> Hit fails { LcovError } {
-    if current.is_empty() {
-        fail LcovError { line: number }
-    }
-    let rec = parse_da(rest, number)?
-    Hit { file: current.clone(), line: rec.0, hits: rec.1 }
+priv fn parse_hit(rest: str, file: str, number: u64) -> Hit fails { LcovError } {
+    let parts = rest.split(",")
+    if file.is_empty() || parts.len() < 2 || parts.len() > 3 { fail LcovError { line: number } }
+    let line = parse_count(parts[0], number)?
+    if line < 1 { fail LcovError { line: number } }
+    Hit { file: file.clone(), line, hits: parse_count(parts[1], number)? }
 }
 
-// Read one record line. Return the file that the next `DA:` records belong to. An empty text means no file.
-priv fn read_record(raw: str, current: str, root: str, number: u64, mut out: Vec<Hit>) -> str fails { LcovError } {
+priv struct Records {
+    file: str
+    hits: Vec<Hit>
+}
+
+priv fn read_record(raw: str, move state: Records, root: str, number: u64) -> Records fails { LcovError } {
     if raw.starts_with("SF:") {
-        return parse_sf(raw[3..raw.len()].clone(), root, number)?
+        Records { file: parse_sf(raw[3..raw.len()].clone(), root, number)?, hits: state.hits }
+    } else if raw.starts_with("DA:") {
+        state.hits.push(parse_hit(raw[3..raw.len()].clone(), state.file, number)?)
+        state
+    } else {
+        Records { file: if raw == "end_of_record" { "" } else { state.file }, hits: state.hits }
     }
-    if raw.starts_with("DA:") {
-        out.push(parse_hit(raw[3..raw.len()].clone(), current, number)?)
-    }
-    if raw == "end_of_record" { "" } else { current.clone() }
 }
 
-// Read LCOV text. Other valid record types are ignored. A `DA:` record must follow an `SF:` record.
 pub fn parse_lcov(text: str, root: str) -> Vec<Hit> fails { LcovError } {
-    let out: Vec<Hit> = []
-    let current = ""
     let lines = text.lines()
-    for i in 0..lines.len() {
-        current = read_record(lines[i].trim(), current, root, i + 1, mut out)?
+    loop (i: u64 = 0, state: Records = Records { file: "", hits: [] }) {
+        if i == lines.len() { break state.hits }
+        continue(i + 1, read_record(lines[i].trim(), move state, root, i + 1)?)
     }
-    out
 }
