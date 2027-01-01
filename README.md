@@ -10,8 +10,8 @@ Status: in development. The command measures coverage with bloodwork, or reads a
 
 ## Requirements
 
-- Blood 0.0.25
-- Clang 16 or later
+- Blood 0.0.30
+- Clang 16 or later on x86-64. Clang 18 or later on Linux arm64. Apple Clang 17 or later on macOS arm64.
 - [bloodwork](https://github.com/gothammm/bloodwork) 0.2.1 (MIT), unless you give an LCOV file
 
 ## Platforms

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Build and install the pinned bloodwork coverage tool.
 # The v0.2.1 tag was tested on Blood 0.0.19. This later commit of version 0.2.1
-# is tested on Blood 0.0.25.
+# is tested on Blood 0.0.28.
 set -euo pipefail
 DEST="${1:?usage: install-bloodwork.sh DESTINATION_DIRECTORY}"
-COMMIT=adcd21cf619d320fc47c67036efe8799420bae54
+COMMIT=64d0f8ae65b8fe1141298f7d316a8340973706ba
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 git init -q "$work/bloodwork"

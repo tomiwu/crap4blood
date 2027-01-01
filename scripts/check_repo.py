@@ -111,10 +111,11 @@ REQUIRED_WORKFLOW_LINES = [
     "  workflow_dispatch:\n",
     "  pull_request:\n",
 ]
+SETUP_BLOOD = "uses: anomalyco/blood/.github/actions/setup-blood@v"
 LINUX_STEPS = [
     "    runs-on: ubuntu-24.04\n",
     "uses: actions/checkout@v7",
-    "uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25",
+    SETUP_BLOOD,
     "run: sudo apt-get update && sudo apt-get install -y clang lld",
     "run: bash scripts/require-clang.sh",
 ]
@@ -123,7 +124,7 @@ PLATFORM_STEPS = [
     "    runs-on: ${{ matrix.os }}\n",
     "    defaults:\n      run:\n        shell: bash\n",
     "uses: actions/checkout@v7",
-    "uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25",
+    SETUP_BLOOD,
     "run: bash scripts/require-clang.sh",
     "run: blood check",
     "run: (cd tests/sample && blood check)",
@@ -233,6 +234,25 @@ def check_required_checks(ci_text, protect_text, loop_text):
     found_jobs = jobs.group(1).split() if jobs else None
     if found_jobs != job_names(ci_text):
         errors.append(f"scripts/protect-main.sh job check: {found_jobs} are not the jobs of the workflow")
+    return errors
+
+
+PIN_PATTERNS = {
+    "package.blood": re.compile(r'^\s*toolchain:\s*"([^"]*)"', re.M),
+    "tests/sample/package.blood": re.compile(r'^\s*toolchain:\s*"([^"]*)"', re.M),
+    CI_PATH: re.compile(r"setup-blood@v(\S+)"),
+    ".sandcastle/Containerfile": re.compile(r"^ARG BLOOD_VERSION=(\S+)", re.M),
+}
+PIN_FILES = list(PIN_PATTERNS)
+
+
+def check_version_pins(texts):
+    """Each manifest, each setup-blood reference and the container must pin the same Blood version."""
+    found = {path: sorted(set(PIN_PATTERNS[path].findall(texts.get(path, "")))) for path in PIN_FILES}
+    errors = [f"{path}: no Blood version pin" for path, pins in found.items() if not pins]
+    pins = {pin for values in found.values() for pin in values}
+    if len(pins) > 1:
+        errors.append(f"Blood version pins differ: {', '.join(f'{path} {pins}' for path, pins in found.items() if pins)}")
     return errors
 
 
@@ -348,6 +368,8 @@ def main():
     if ci.is_file() and protect.is_file() and loop.is_file():
         texts = [f.read_text(encoding="utf-8") for f in (ci, protect, loop)]
         errors.extend(check_required_checks(*texts))
+    pins = {path: (ROOT / path).read_text(encoding="utf-8") for path in PIN_FILES if (ROOT / path).is_file()}
+    errors.extend(check_version_pins(pins))
     if readme.is_file():
         errors.extend(check_readme(readme.read_text(encoding="utf-8")))
     blood = {f: (ROOT / f).read_text(encoding="utf-8") for f in files if f.startswith("src/") and f.endswith(".blood")}

@@ -23,13 +23,13 @@ The default threshold is 6. A function fails when its score is 6 or more.
 | PS2 | Public repository with the MIT license. The project is a generic tool and has no personal data. `GATE=github`. |
 | PS3 | A fine-grained GitHub token for this repository only: `GH_PAT_CRAP4BLOOD`. Permissions: Contents, Issues, Pull requests, Workflows, Administration and Actions, all read and write. |
 | PS4 | Other secrets: `CLAUDE_CODE_OAUTH_TOKEN`, optional `CURSOR_API_KEY`, and the host-only `LOOP_WEBHOOK_URL` and `LOOP_WEBHOOK_KEY`. |
-| PS5 | One pure-Blood package. No external package dependencies. Blood 0.0.25 and Clang 16 or later. |
+| PS5 | One pure-Blood package. No external package dependencies. Blood 0.0.30. Clang 16 or later on x86-64. Clang 18 or later on Linux arm64. Apple Clang 17 or later on macOS arm64. |
 | PS6 | Required CI checks: `check`, `lint`, `test`, `build`, `crap` (all on `ubuntu-24.04`) and `platforms (macos-15)`. The job `platforms` uses a matrix with `fail-fast: false` and the runner `macos-15`. The matrix can add another runner when `setup-blood` supports it. Every function must have CRAP below 6. No step skips a check when a file or tool is missing. Blood has no formatter, so there is no format job. |
 | D1 | Scope of v1: CRAP score only. Other analyses are later work. |
 | D2 | Complexity comes from the `cc` field of `blood map . --outline --json`. Separate counting of `?` and `??` is later work. |
 | D3 | By default, run bloodwork to get coverage. The `--lcov FILE` option reads an existing LCOV file and does not run tests. |
-| D4 | Blood version: 0.0.25 is the newest release on 2026-12-27. Pin this version. |
-| D5 | bloodwork: use version 0.2.1 at commit `adcd21cf619d320fc47c67036efe8799420bae54`. The tag `v0.2.1` documents tests on Blood 0.0.19. This later commit has the same version number and documents tests on Blood 0.0.25. Both builds worked on a small project with Blood 0.0.25. |
+| D4 | Blood version: 0.0.30 is the newest release on 2027-01-01. Pin this version. See [ADR 0005](adr/0005-blood-0-0-30.md). |
+| D5 | bloodwork: use version 0.2.1 at commit `64d0f8ae65b8fe1141298f7d316a8340973706ba`. The tag `v0.2.1` documents tests on Blood 0.0.19. This later commit has the same version number and documents tests on Blood 0.0.28. It built and measured the sample project with Blood 0.0.28 and Blood 0.0.30 on Linux. |
 | D6 | Manifest: use one field per line without commas, as `blood new` does. The compiler also accepts the comma-separated form. |
 | D7 | A unit is a function or a method with a body. Closures are part of the enclosing function. Exclude test files, the standard library and dependencies. |
 | D8 | A function without coverage data has coverage 0. A function whose source range cannot be found is an error. Do not silently omit a function. |

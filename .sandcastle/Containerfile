@@ -18,10 +18,10 @@ RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
 ARG CLAUDE_CODE_VERSION=2.1.358
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache clean --force
 
-# Blood 0.0.25, verified against the release checksums.
-ARG BLOOD_VERSION=0.0.25
-ARG BLOOD_SHA256_X86_64=0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
-ARG BLOOD_SHA256_ARM64=68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249
+# Blood 0.0.30, verified against the release checksums.
+ARG BLOOD_VERSION=0.0.30
+ARG BLOOD_SHA256_X86_64=634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab
+ARG BLOOD_SHA256_ARM64=db755c912a1de54152ba1cb7bebcc0cf7266356416df4f29e650df3bae96a387
 RUN set -eu; \
     case "$(uname -m)" in \
       x86_64) arch=x86_64; sum="$BLOOD_SHA256_X86_64" ;; \

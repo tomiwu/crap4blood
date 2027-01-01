@@ -6,8 +6,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_repo import (
-    ROOT, MAX_COMMENT_LINES, check_blood_rules, check_e2e_wiring, check_env_sets, check_fixtures, check_production_comments,
-    check_readme, check_required_checks, check_self_crap, check_text, job_text, required_checks, scan_blood,
+    ROOT, MAX_COMMENT_LINES, PIN_FILES, check_blood_rules, check_e2e_wiring, check_env_sets, check_fixtures,
+    check_production_comments, check_readme, check_required_checks, check_self_crap, check_text, check_version_pins,
+    job_text, required_checks, scan_blood,
 )
 
 CI = ".github/workflows/ci.yml"
@@ -189,6 +190,26 @@ class CheckRepoTest(unittest.TestCase):
         for name in names:
             with self.subTest(name=name):
                 self.assertTrue(check_readme(readme.replace(name, "x")))
+
+    def test_toolchain_pins_must_be_the_same_everywhere(self):
+        texts = {
+            "package.blood": 'Package {\n    toolchain: "0.0.30"\n}\n',
+            "tests/sample/package.blood": 'Package {\n    toolchain: "0.0.30"\n}\n',
+            CI: "uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30\nuses: anomalyco/blood/.github/actions/setup-blood@v0.0.30\n",
+            ".sandcastle/Containerfile": "ARG BLOOD_VERSION=0.0.30\n",
+        }
+        self.assertEqual(check_version_pins(texts), [])
+        for path, text in texts.items():
+            with self.subTest(path=path):
+                self.assertTrue(check_version_pins({**texts, path: text.replace("0.0.30", "0.0.25")}))
+                self.assertTrue(check_version_pins({**texts, path: "no pin\n"}))
+        two = texts[CI] + texts[CI].replace("0.0.30", "0.0.29")
+        self.assertTrue(check_version_pins({**texts, CI: two}))
+        self.assertTrue(check_version_pins({}))
+
+    def test_the_repository_pins_one_toolchain(self):
+        texts = {path: (ROOT / path).read_text(encoding="utf-8") for path in PIN_FILES}
+        self.assertEqual(check_version_pins(texts), [])
 
     def test_missing_fixture_is_detected(self):
         e2e = 'run "$fixtures/a.lcov" "$fixtures/none.lcov"'

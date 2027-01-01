@@ -14,10 +14,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30
       - name: Install Clang and lld
         run: sudo apt-get update && sudo apt-get install -y clang lld
-      - name: Require Clang 16 or later
+      - name: Require a supported Clang
         run: bash scripts/require-clang.sh
       - name: Check the package
         run: blood check
@@ -28,10 +28,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30
       - name: Install Clang and lld
         run: sudo apt-get update && sudo apt-get install -y clang lld
-      - name: Require Clang 16 or later
+      - name: Require a supported Clang
         run: bash scripts/require-clang.sh
       - name: Lint the package
         run: blood lint
@@ -42,10 +42,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30
       - name: Install Clang and lld
         run: sudo apt-get update && sudo apt-get install -y clang lld
-      - name: Require Clang 16 or later
+      - name: Require a supported Clang
         run: bash scripts/require-clang.sh
       - name: Test the package
         run: blood test
@@ -75,10 +75,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30
       - name: Install Clang and lld
         run: sudo apt-get update && sudo apt-get install -y clang lld
-      - name: Require Clang 16 or later
+      - name: Require a supported Clang
         run: bash scripts/require-clang.sh
       - name: Build the release binary
         run: blood build crap4blood.main --release -o "$RUNNER_TEMP/crap4blood"
@@ -90,10 +90,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30
       - name: Install Clang and lld
         run: sudo apt-get update && sudo apt-get install -y clang lld
-      - name: Require Clang 16 or later
+      - name: Require a supported Clang
         run: bash scripts/require-clang.sh
       - name: Install bloodwork
         run: |
@@ -113,8 +113,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25
-      - name: Require Clang 16 or later
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30
+      - name: Require a supported Clang
         run: bash scripts/require-clang.sh
       - name: Check the package
         run: blood check
