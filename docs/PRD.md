@@ -38,10 +38,11 @@ The default threshold is 6. A function fails when its score is 6 or more.
 | D11 | Bootstrap: the initial commit contains a temporary Python gate, `scripts/bootstrap_crap.py`. Issue #1 adds all CI jobs with this gate. A later issue changes the gate to crap4blood and deletes the Python gate. |
 | D12 | Branch protection: enable it after issue #1 merges. The loop runs `scripts/protect-main.sh` before it starts the next issue. |
 | D13 | Development: GitHub issues and the Sandcastle loop on the local box. One worker. No cloud agents. All text is English (ASD-STE100). |
+| D14 | Owner rule (2027-01-01): Claude Code writes the code. The local Cursor CLI with a Grok model checks the style rules in `docs/CODING_STANDARDS.md` and reviews the code. `REVIEW_AGENT=cursor` uses the first available model from `grok-5-high`, `grok-4.7-high`, `gpt-6-luna-medium`. The loop skips models that `agent --list-models` does not list. A failure or stall changes to the next model. This is an exception to the Grok restriction only for the Cursor reviewer in this project. Composer 2.5, fast models and Cursor cloud agents remain prohibited. |
 
 ### Fallback model order
 
-1. Primary agent: Claude Code with `claude-sonnet-5-5`. Reviewer: Claude Code with `claude-opus-5-5`.
+1. Primary agent: Claude Code with `claude-sonnet-5-5`. Default reviewer: the local Cursor CLI as in D14. With `REVIEW_AGENT=claude`, the reviewer is Claude Code with `claude-opus-5-5`.
 2. When Claude reaches a usage limit, use the local Cursor CLI in this order:
    1. `gemini-4-hydrogen-medium`
    2. `gpt-6-luna-medium`
@@ -50,10 +51,10 @@ The default threshold is 6. A function fails when its score is 6 or more.
    5. `gpt-6.1-sol-medium`
    6. `claude-sonnet-5-5-high`
    7. `claude-opus-5-5-medium`
-3. The fallback reviewer is `gpt-6-luna-medium`. When the author is Luna, the reviewer is `gemini-4-hydrogen-medium`.
+3. With `REVIEW_AGENT=claude`, the fallback reviewer is `gpt-6-luna-medium`. When the author is Luna, the reviewer is `gemini-4-hydrogen-medium`.
 4. When the Claude limit resets, the loop returns to Claude Code.
 5. If no fallback model can run, the loop waits for the Claude reset.
-6. Do not use Composer 2.5, Grok 4.7, fast models or Cursor cloud agents.
+6. Do not use Composer 2.5, Grok 4.7, fast models or Cursor cloud agents. D14 permits Grok models only for the Cursor reviewer.
 
 ## Command-line interface
 
