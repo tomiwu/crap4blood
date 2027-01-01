@@ -109,4 +109,6 @@ expect_exit 0 "--version" "$bin" --version
 expect_exit 0 "--help" "$bin" --help
 # The tool gets the working directory from the operating system and does not need PWD.
 python3 -I scripts/e2e_pwd.py "$bin"
+# Symbolic links to the project in the project argument, the current directory and the LCOV paths.
+python3 -I scripts/e2e_symlink.py "$bin"
 echo "e2e: all checks passed"

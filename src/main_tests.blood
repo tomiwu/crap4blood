@@ -251,12 +251,12 @@ test "dispatch needs a manifest" {
     }
 }
 
-test "working_dir_text returns the directory or an error" {
+test "resolved_text returns the physical path or an error" {
     let ok: Result<str, std.sys.IoError> = .Ok("/work")
-    assert working_dir_text(ok)? == "/work"
+    assert resolved_text(ok, "p")? == "/work"
     let bad: Result<str, std.sys.IoError> = .Err(std.sys.io(.NotFound, "."))
-    let e = try working_dir_text(bad)
-    assert e is .Err(m) && m.message == "cannot get the working directory"
+    let e = try resolved_text(bad, "p")
+    assert e is .Err(m) && m.message == "cannot resolve the project path p"
 }
 
 test "run_main prints the error to stderr and returns 2" {
@@ -440,5 +440,59 @@ test "report does not match Windows coverage paths of another drive" {
         let hits = parse_lcov("SF:D:\\work\\p\\src\\a.blood\nDA:3,1\nend_of_record\n", "C:\\work\\p", .Windows)?
         assert report("/p", "src", json, hits, .Windows, 6.0, .Json)? == 0
         assert std.sys.Stdio.Capture.stdout_text()?.contains("\"coverage\":0.0")
+    }
+}
+
+test "physical_alias remaps an existing file through a symbolic link" {
+    provide { std.sys.MemFs } {
+        setup_project()?
+        std.sys.Fs.symlink("/p", "/link")?
+        let a = physical_alias("/link/src/a.blood")
+        assert a.from == "/link/src/a.blood"
+        assert a.to == "/p/src/a.blood"
+    }
+}
+
+test "physical_alias keeps the lexical path of a missing file through a symbolic link" {
+    provide { std.sys.MemFs } {
+        setup_project()?
+        std.sys.Fs.symlink("/p", "/link")?
+        let a = physical_alias("/link/src/gone.blood")
+        assert a.from == "/link/src/gone.blood"
+        assert a.to == "/link/src/gone.blood"
+    }
+}
+
+test "physical_alias keeps the path when resolve fails" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.symlink("/cycle_b", "/cycle_a")?
+        std.sys.Fs.symlink("/cycle_a", "/cycle_b")?
+        let a = physical_alias("/cycle_a")
+        assert a.from == "/cycle_a"
+        assert a.to == "/cycle_a"
+    }
+}
+
+test "load_hits remaps a symbolic-link path and keeps a missing path through that link" {
+    provide { std.sys.MemFs } {
+        setup_project()?
+        std.sys.Fs.symlink("/p", "/link")?
+        std.sys.write_text("/c.info", "SF:/p/src/a.blood\nDA:3,1\nend_of_record\nSF:/link/src/a.blood\nDA:4,1\nend_of_record\nSF:/link/src/gone.blood\nDA:3,1\nend_of_record\n")?
+        let hits = load_hits("/c.info", "/p", .Posix)?
+        assert hits.len() == 3
+        assert hits[0].file == "src/a.blood"
+        assert hits[1].file == "src/a.blood"
+        assert hits[2].file == "/link/src/gone.blood"
+    }
+}
+
+test "load_hits keeps a missing absolute file outside the project and an inside file relative" {
+    provide { std.sys.MemFs } {
+        setup_project()?
+        std.sys.write_text("/c.info", "SF:/p/src/a.blood\nDA:3,1\nend_of_record\nSF:/gone/a.blood\nDA:3,1\nend_of_record\n")?
+        let hits = load_hits("/c.info", "/p", .Posix)?
+        assert hits.len() == 2
+        assert hits[0].file == "src/a.blood"
+        assert hits[1].file == "/gone/a.blood"
     }
 }

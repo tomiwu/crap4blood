@@ -231,3 +231,34 @@ test "a U+FEFF character after the first line is not removed" {
     assert rejects("TN:\n\u{FEFF}SF:a\nDA:1,1\n")
     assert rejects("\u{FEFF}\u{FEFF}SF:a\nDA:1,1\n")
 }
+
+fn hits_for(files: Vec<str>) -> Vec<Hit> {
+    [Hit { file: f.clone(), line: 1, hits: 1 } for f in files]
+}
+
+fn aliases_for(pairs: Vec<(str, str)>) -> Vec<Alias> {
+    [Alias { from: from.clone(), to: to.clone() } for (from, to) in pairs]
+}
+
+fn files_of(hits: Vec<Hit>) -> Vec<str> {
+    [h.file.clone() for h in hits]
+}
+
+test "outside_files lists each absolute path once and no relative path" {
+    let hits = hits_for(["src/a.blood", "/q/a.blood", "/q/a.blood", "/r/b.blood"])
+    assert outside_files(hits, .Posix) == ["/q/a.blood", "/r/b.blood"]
+    assert outside_files(hits_for(["C:/q/a.blood", "//h/s/a", "C:a", "src/a"]), .Windows) == ["C:/q/a.blood", "//h/s/a"]
+}
+
+test "relocate_hits moves a hit to the physical path and keeps the others" {
+    let aliases = aliases_for([("/link/src/a.blood", "/p/src/a.blood"), ("/link/b", "/q/b")])
+    let hits = hits_for(["/link/src/a.blood", "/link/b", "/gone/c", "src/d"])
+    assert files_of(relocate_hits(hits, aliases, "/p", .Posix)) == ["src/a.blood", "/q/b", "/gone/c", "src/d"]
+}
+
+test "relocate_hits treats Windows drive and extended paths like the root" {
+    let root = project_root("C:\\cwd", "\\\\?\\C:\\Work\\p", .Windows)
+    let aliases = aliases_for([("d:/link/a.blood", "\\\\?\\C:\\work\\P\\src\\a.blood"), ("d:/link/b", "\\\\?\\D:\\x\\b")])
+    let hits = hits_for(["d:/link/a.blood", "d:/link/b"])
+    assert files_of(relocate_hits(hits, aliases, root, .Windows)) == ["src/a.blood", "D:/x/b"]
+}
