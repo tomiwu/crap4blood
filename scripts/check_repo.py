@@ -18,6 +18,7 @@ SECRET_PATTERNS = [
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 ALLOWED_EMAIL = re.compile(r"@(?:example\.(?:com|org|invalid)|users\.noreply\.github\.com)$|@localhost$")
 EFFECTS = re.compile(r"\bstd\.sys\.(?:Fs|Process|Stdio|Env)\b|\bstd\.os\.")
+EFFECT_FILES = {"src/io.blood", "src/main.blood"}
 
 RAW_START = re.compile(r'r(#*)"')
 CHAR_LITERAL = re.compile(r"'(?:[^\\'\n]|\\u\{[0-9a-fA-F]+\}|\\.)'")
@@ -65,7 +66,7 @@ def scan_blood(text):
 # The maximum number of comment lines for each refactored file. Later slices add their files.
 MAX_COMMENT_LINES = {
     "src/ranges.blood": 8, "src/score.blood": 2, "src/report.blood": 1, "src/lcov.blood": 4, "src/outline.blood": 2,
-    "src/main.blood": 3, "src/exclude.blood": 1, "src/markdown.blood": 0, "src/github.blood": 0,
+    "src/cli.blood": 0, "src/io.blood": 3, "src/main.blood": 0, "src/exclude.blood": 1, "src/markdown.blood": 0, "src/github.blood": 0,
     "src/sarif.blood": 1,
 }
 MAX_PRODUCTION_COMMENT_LINES = 20
@@ -395,8 +396,8 @@ def check_text(path, text):
         base = Path(path).name
         is_test = base.endswith("_tests.blood")
         errors.extend(check_blood_rules(path, text))
-        if not is_test and path != "src/main.blood" and EFFECTS.search(text):
-            errors.append(f"{path}: side effects are allowed only in src/main.blood")
+        if not is_test and path not in EFFECT_FILES and EFFECTS.search(text):
+            errors.append(f"{path}: side effects are allowed only in src/io.blood and src/main.blood")
         if path == "src/outline.blood" and re.search(r"\bSet\.new\s*\(", scan_blood(text)[0]):
             errors.append(f"{path}: first occurrences must not use a mutable Set")
         if not is_test and '"PWD"' in text:

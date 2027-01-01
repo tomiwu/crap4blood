@@ -39,7 +39,7 @@ class CheckRepoTest(unittest.TestCase):
         self.assertTrue(check_text("src/main.blood", read))
         self.assertTrue(check_text("src/lcov.blood", 'namespace crap4blood\nlet n = "PWD"'))
         self.assertEqual(check_text("src/main_tests.blood", read), [])
-        self.assertEqual(check_text("src/main.blood", "namespace crap4blood\n// no PWD here\n"), [])
+        self.assertEqual(check_text("src/io.blood", "namespace crap4blood\n// no PWD here\n"), [])
         self.assertEqual(check_text("README.md", read), [])
 
     def test_e2e_python_must_not_set_path(self):
@@ -84,7 +84,9 @@ class CheckRepoTest(unittest.TestCase):
                 "src/lcov.blood": 4,
                 "src/outline.blood": 2,
                 "src/ranges.blood": 8,
-                "src/main.blood": 3,
+                "src/cli.blood": 0,
+                "src/io.blood": 3,
+                "src/main.blood": 0,
                 "src/exclude.blood": 1,
                 "src/markdown.blood": 0,
                 "src/github.blood": 0,
@@ -102,8 +104,9 @@ class CheckRepoTest(unittest.TestCase):
         self.assertTrue(check_blood_rules("src/ranges.blood", "// a\n" * 9))
         self.assertEqual(check_blood_rules("src/ranges.blood", "// a\n" * 8), [])
         self.assertEqual(check_blood_rules("src/other.blood", text), [])
-        self.assertTrue(check_blood_rules("src/main.blood", "// a\n" * 4))
-        self.assertEqual(check_blood_rules("src/main.blood", "// a\n" * 3), [])
+        self.assertTrue(check_blood_rules("src/io.blood", "// a\n" * 4))
+        self.assertEqual(check_blood_rules("src/io.blood", "// a\n" * 3), [])
+        self.assertTrue(check_blood_rules("src/main.blood", "// a\n"))
 
     def test_production_code_has_a_maximum_of_comment_lines(self):
         self.assertTrue(check_production_comments({"src/a.blood": "// a\n" * 11, "src/b.blood": "// b\n" * 10}))
@@ -120,9 +123,19 @@ class CheckRepoTest(unittest.TestCase):
         self.assertEqual(scan_blood('let s = "//" // c')[1], {0})
 
     def test_the_repository_follows_the_blood_rules(self):
-        for path in ["src/score.blood", "src/report.blood", "src/main.blood", "src/main_tests.blood"]:
+        for path in ["src/score.blood", "src/report.blood", "src/cli.blood", "src/io.blood", "src/main.blood", "src/main_tests.blood"]:
             with self.subTest(path=path):
                 self.assertEqual(check_blood_rules(path, (ROOT / path).read_text(encoding="utf-8")), [])
+
+    def test_only_io_and_main_have_side_effects(self):
+        for effect in ["std.sys.Fs.read_text(p)", "std.sys.Process.pid()", "std.sys.Stdio.eprintln(m)", "std.os.args()"]:
+            text = f"namespace crap4blood\n{effect}"
+            for path in ["src/io.blood", "src/main.blood"]:
+                with self.subTest(path=path, effect=effect):
+                    self.assertEqual(check_text(path, text), [])
+            for path in ["src/cli.blood", "src/report.blood", "src/markdown.blood", "src/github.blood", "src/sarif.blood"]:
+                with self.subTest(path=path, effect=effect):
+                    self.assertEqual(check_text(path, text), [f"{path}: side effects are allowed only in src/io.blood and src/main.blood"])
 
     def test_accepts_clean_files(self):
         self.assertEqual(check_text("src/main.blood", "namespace crap4blood\nstd.sys.Fs.read_text(p)"), [])

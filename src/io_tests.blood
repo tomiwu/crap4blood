@@ -1,0 +1,148 @@
+namespace crap4blood
+
+fn ok_output(stdout: str) -> std.sys.Output {
+    std.sys.Output { status: .Code { code: 0 }, stdout: stdout.clone(), stderr: "" }
+}
+
+fn map_fails(r: Result<std.sys.Output, std.sys.IoError>) -> bool {
+    let t = try map_text(r)
+    t.is_err()
+}
+
+test "map_text returns the output of a successful run" {
+    let r: Result<std.sys.Output, std.sys.IoError> = .Ok(ok_output("{}"))
+    assert map_text(r)? == "{}"
+}
+
+test "map_text rejects a bad exit status" {
+    let bad = std.sys.Output { status: .Code { code: 1 }, stdout: "", stderr: "boom\n" }
+    let r: Result<std.sys.Output, std.sys.IoError> = .Ok(bad)
+    assert map_fails(r)
+    let e = try map_text(.Ok(std.sys.Output { status: .Code { code: 3 }, stdout: "", stderr: "boom\n" }))
+    assert e is .Err(m) && m.message == "blood map failed: boom"
+}
+
+test "map_text rejects a failed start" {
+    let r: Result<std.sys.Output, std.sys.IoError> = .Err(std.sys.io(.NotFound, "blood"))
+    assert map_fails(r)
+}
+
+test "absolute_root returns the physical path or an error" {
+    provide { std.sys.MemFs } {
+        setup_project()?
+        std.sys.Fs.symlink("/p", "/link")?
+        assert absolute_root("/link", .Posix)? == "/p"
+        std.sys.Fs.symlink("/cycle_b", "/cycle_a")?
+        std.sys.Fs.symlink("/cycle_a", "/cycle_b")?
+        let r = try absolute_root("/cycle_a", .Posix)
+        assert r is .Err(e) && e.message == "cannot resolve the project path /cycle_a"
+    }
+}
+
+test "bloodwork_command runs bloodwork on the project and the source directory only" {
+    let cmd = bloodwork_command("a b", "/t/coverage.info", "src")
+    assert cmd.program == "bloodwork"
+    assert cmd.args == ["--root", "a b", "--lcov", "/t/coverage.info", "src"]
+}
+
+fn message_of(r: Result<std.sys.Output, std.sys.IoError>) -> str {
+    let t = try check_bloodwork(r)
+    if t is .Err(e) { e.message.clone() } else { "" }
+}
+
+fn exit_output(code: u8) -> std.sys.Output {
+    std.sys.Output { status: .Code { code: code }, stdout: "out\n", stderr: "err\n" }
+}
+
+test "check_bloodwork accepts only exit code 0" {
+    assert message_of(.Ok(exit_output(0))) == ""
+    assert message_of(.Ok(exit_output(1))) == "bloodwork failed with exit code 1"
+    assert message_of(.Ok(exit_output(2))) == "bloodwork failed with exit code 2"
+    let signal = std.sys.Output { status: .Signal { number: 9 }, stdout: "", stderr: "" }
+    assert message_of(.Ok(signal)) == "bloodwork was stopped before it ended"
+}
+
+test "check_bloodwork names a missing bloodwork" {
+    let missing: Result<std.sys.Output, std.sys.IoError> = .Err(std.sys.io(.NotFound, "bloodwork"))
+    assert message_of(missing).starts_with("bloodwork is not installed")
+    let other: Result<std.sys.Output, std.sys.IoError> = .Err(std.sys.io(.Denied, "bloodwork"))
+    assert message_of(other) == "cannot run bloodwork"
+}
+
+test "remove_private fails for a missing directory" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/file", "x")?
+        let r = try remove_private("/file/none")
+        assert r is .Err(e) && e.message == "cannot remove the temporary directory /file/none"
+    }
+}
+
+test "a failed write is an error" {
+    provide { std.sys.Stdio.BrokenPipe } {
+        let r = try emit("x")
+        assert r.is_err()
+    }
+}
+
+test "physical_alias remaps an existing file through a symbolic link" {
+    provide { std.sys.MemFs } {
+        setup_project()?
+        std.sys.Fs.symlink("/p", "/link")?
+        let a = physical_alias("/link/src/a.blood")
+        assert a.from == "/link/src/a.blood"
+        assert a.to == "/p/src/a.blood"
+    }
+}
+
+test "physical_alias keeps the lexical path of a missing file through a symbolic link" {
+    provide { std.sys.MemFs } {
+        setup_project()?
+        std.sys.Fs.symlink("/p", "/link")?
+        let a = physical_alias("/link/src/gone.blood")
+        assert a.from == "/link/src/gone.blood"
+        assert a.to == "/link/src/gone.blood"
+    }
+}
+
+test "physical_alias keeps the path when resolve fails" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.symlink("/cycle_b", "/cycle_a")?
+        std.sys.Fs.symlink("/cycle_a", "/cycle_b")?
+        let a = physical_alias("/cycle_a")
+        assert a.from == "/cycle_a"
+        assert a.to == "/cycle_a"
+    }
+}
+
+test "load_hits remaps a symbolic-link path and keeps a missing path through that link" {
+    provide { std.sys.MemFs } {
+        setup_project()?
+        std.sys.Fs.symlink("/p", "/link")?
+        std.sys.write_text("/c.info", "SF:/p/src/a.blood\nDA:3,1\nend_of_record\nSF:/link/src/a.blood\nDA:4,1\nend_of_record\nSF:/link/src/gone.blood\nDA:3,1\nend_of_record\n")?
+        let hits = load_hits("/c.info", "/p", .Posix)?
+        assert hits.len() == 3
+        assert hits[0].file == "src/a.blood"
+        assert hits[1].file == "src/a.blood"
+        assert hits[2].file == "/link/src/gone.blood"
+    }
+}
+
+test "load_hits keeps a missing absolute file outside the project and an inside file relative" {
+    provide { std.sys.MemFs } {
+        setup_project()?
+        std.sys.write_text("/c.info", "SF:/p/src/a.blood\nDA:3,1\nend_of_record\nSF:/gone/a.blood\nDA:3,1\nend_of_record\n")?
+        let hits = load_hits("/c.info", "/p", .Posix)?
+        assert hits.len() == 2
+        assert hits[0].file == "src/a.blood"
+        assert hits[1].file == "/gone/a.blood"
+    }
+}
+
+test "path_exists reports a path that it cannot check" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.symlink("/cycle_b", "/cycle_a")?
+        std.sys.Fs.symlink("/cycle_a", "/cycle_b")?
+        let r = try path_exists("/cycle_a/x")
+        assert r is .Err(e) && e.message == "cannot check /cycle_a/x"
+    }
+}

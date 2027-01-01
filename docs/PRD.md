@@ -83,12 +83,17 @@ crap4blood --version
 ## Layout
 
 - `package.blood`: the package manifest.
-- `src/main.blood`: command line, files, processes and output.
+- `src/main.blood`: compose the pipeline and return the exit code.
+- `src/cli.blood`: parse the command line.
+- `src/io.blood`: files, processes and output.
 - `src/outline.blood`: read the JSON of `blood map`.
 - `src/lcov.blood`: read LCOV.
 - `src/ranges.blood`: find function ranges and calculate coverage.
 - `src/score.blood`: calculate the CRAP score.
 - `src/report.blood`: write the table and JSON reports.
+- `src/markdown.blood`: write the Markdown report.
+- `src/github.blood`: write the GitHub annotations.
+- `src/sarif.blood`: write the SARIF report.
 - `src/*_tests.blood`: tests beside the modules.
 - `tests/sample/`: a separate Blood package for end-to-end tests. The main package does not compile it.
 

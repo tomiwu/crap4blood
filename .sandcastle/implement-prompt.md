@@ -24,7 +24,7 @@ Recent commits: run `git log --oneline -10`.
 - Code, comments, commits and docs: English (ASD-STE100).
 - Exact tool versions are in `docs/PRD.md` and in the issue. Do not search the web. Do not upgrade versions that the issue does not name.
 - Use Blood 0.0.30. Read `blood guide <topic>` for the language and the standard library.
-- Every function must have CRAP below 6 (`scripts/self-crap.sh`). Keep logic in small pure modules. Keep side effects in `src/main.blood`.
+- Every function must have CRAP below 6 (`scripts/self-crap.sh`). Keep logic in small pure modules. Keep side effects in `src/io.blood` and `src/main.blood`.
 - Unit tests do not use the network. No secrets and no personal data anywhere.
 - The host pushes and opens the PR. The host squash-merges when all required checks are green. Do not merge from the sandbox. Do not edit `docs/PRD.md` or `.sandcastle/`. Edit `.github/` only when the issue tells you to.
 - If you find an agent error, fix it and shift left. Add a check at the earliest point that catches the same class of error. Show that the check fails without the fix.
