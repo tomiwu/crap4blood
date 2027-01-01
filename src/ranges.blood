@@ -301,12 +301,19 @@ priv fn owns_line(r: FnRange, line: u64) -> bool {
     line >= r.start && line <= r.end && !r.inner.any { s => line >= s.start && line <= s.end }
 }
 
+priv fn distinct_lines(hits: Vec<Hit>) -> u64 {
+    hits.view_of().fold(Set<u64>.new()) { seen, h => {
+        let next = move seen
+        next.insert(h.line)
+        next
+    } }.len()
+}
+
 pub fn function_cov(hits: Vec<Hit>, file: str, r: FnRange) -> Cov {
     let own = hits.filter { h => h.file == file && owns_line(r, h.line) }
-    let measured = [line for line in r.start..=r.end if own.any { h => h.line == line }]
     Cov {
-        covered: measured.count { line => own.any { h => h.line == line && h.hits > 0 } },
-        measured: measured.len(),
+        covered: distinct_lines(own.filter { h => h.hits > 0 }),
+        measured: distinct_lines(own),
     }
 }
 
