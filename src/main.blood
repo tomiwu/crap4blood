@@ -56,7 +56,7 @@ priv fn positional(move o: Opts, arg: str) -> Opts fails { CliError } {
 }
 
 priv fn take(move o: Opts, args: Vec<str>, i: u64) -> (Opts, u64) fails { CliError } {
-    match args[i].clone() {
+    match args[i] {
         "--lcov" => (Opts { lcov: .Some(value(args, i, "--lcov needs a file")?), ..o }, i + 2),
         "--threshold" => (with_threshold(o, value(args, i, "--threshold needs a number")?)?, i + 2),
         "--json" => (Opts { format: .Json, ..o }, i + 1),
@@ -69,8 +69,8 @@ priv fn parse_run(args: Vec<str>) -> Cli fails { CliError } {
         if i == args.len() {
             break .Run { project: o.project ?? ".", lcov: o.lcov, threshold: o.threshold, format: o.format }
         }
-        let (next, step) = take(move o, args, i)?
-        continue(step, next)
+        let (opts, next) = take(move o, args, i)?
+        continue(next, opts)
     }
 }
 
@@ -188,7 +188,10 @@ priv fn check_exit(status: std.sys.Exit) -> () fails { CliError } {
 }
 
 priv fn start_failure(e: std.sys.IoError) -> CliError {
-    CliError { message: if e.kind == .NotFound { "bloodwork is not installed. Install it or use --lcov FILE" } else { "cannot run bloodwork" } }
+    CliError { message: match e.kind {
+        .NotFound => "bloodwork is not installed. Install it or use --lcov FILE",
+        _ => "cannot run bloodwork",
+    } }
 }
 
 pub fn check_bloodwork(r: Result<std.sys.Output, std.sys.IoError>) -> () fails { CliError } {

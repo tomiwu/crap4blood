@@ -294,7 +294,6 @@ test "bloodwork_command runs bloodwork on the project and the source directory o
     assert cmd.args == ["--root", "a b", "--lcov", "/t/coverage.info", "src"]
 }
 
-// The error message of `check_bloodwork`, or "" when it succeeds.
 fn message_of(r: Result<std.sys.Output, std.sys.IoError>) -> str {
     let t = try check_bloodwork(r)
     if t is .Err(e) { e.message.clone() } else { "" }
@@ -330,7 +329,7 @@ test "dispatch without --lcov fails when bloodwork writes no LCOV file and remov
     }
 }
 
-// A bloodwork that writes the LCOV file of `hits_of` for the project of `setup_project`. `cmd.args[3]` is the LCOV path.
+// `bloodwork_command` puts the LCOV path at `args[3]`.
 layer FakeBloodwork(code: u8): std.sys.Process needs { std.sys.Fs } {
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
         if cmd.program != "bloodwork" {
