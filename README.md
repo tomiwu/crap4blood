@@ -33,7 +33,7 @@ bash scripts/install-bloodwork.sh "$HOME/.local/bin"
 ## Usage
 
 ```sh
-crap4blood [PROJECT] [--lcov FILE] [--threshold N] [--json] [--summary] [--top N] [--failed] [--sort KEY]
+crap4blood [PROJECT] [--lcov FILE] [--threshold N] [--json] [--summary] [--top N] [--failed] [--sort KEY] [--exclude GLOB] [--exclude-fn PATTERN]
 crap4blood --help
 crap4blood --version
 ```
@@ -47,6 +47,8 @@ crap4blood --version
 - `--failed` shows only the functions with a score at or above the threshold.
 - `--sort KEY` selects the order of the functions. Default: `crap`. See [Display options](#display-options).
 - `--top N` shows at most the first `N` functions. `N` is an integer from 1 to 18446744073709551615, with decimal digits only.
+- `--exclude GLOB` removes each source file whose path matches `GLOB`. You can repeat this option. See [Exclusions](#exclusions).
+- `--exclude-fn PATTERN` removes each function whose full name matches `PATTERN`. You can repeat this option.
 - Unknown options and extra arguments give exit code 2.
 - The command runs `blood map SRC --outline --json` in `PROJECT`. `SRC` is the `src` field of `package.blood`. Without this field, `SRC` is the package root. Test files, the standard library and nested packages are not analyzed.
 
@@ -110,6 +112,40 @@ FAIL 1/6 functions have CRAP >= 6.00
 
 The last line of the table, the JSON `passed` field and the exit code always describe all analyzed functions. If no function remains, the table has only the header and the last line, and the JSON output has `"functions":[]`. `--summary` with one of these options gives exit code 2.
 
+### Exclusions
+
+`--exclude GLOB` and `--exclude-fn PATTERN` remove functions from the analysis. The command removes a function when one or more globs or patterns match. An excluded function is not in the table, the JSON output or the summary, and it does not change the exit code. The command does not read a source file when all of its functions are excluded. Test files, the standard library and nested packages are always excluded.
+
+```sh
+crap4blood . --lcov coverage.info --exclude 'src/generated/**' --exclude-fn sample.untested
+```
+
+```text
+FILE            LINE  FUNCTION             CC     COV  CRAP
+src/main.blood     7  sample.classify       2  100.0%  2.00
+src/main.blood    44  sample.main           1    0.0%  2.00
+src/main.blood     3  sample.identity       1  100.0%  1.00
+src/main.blood    30  sample.Counter.step   1  100.0%  1.00
+src/main.blood    35  sample.literals       1  100.0%  1.00
+PASS 5 functions
+```
+
+Put each glob and pattern in quotation marks, so that the shell does not change it. Matching is case-sensitive on every platform. A glob must match the whole path in the report, and a pattern must match the whole function name in the report.
+
+| Syntax | In `GLOB` | In `PATTERN` |
+|---|---|---|
+| `*` | Zero or more characters, but not `/`. | Zero or more characters, also dots. |
+| `?` | One Unicode character, but not `/`. | One Unicode character. |
+| `**` | As a complete path segment: zero or more path segments. In other positions: the same as `*`. | The same as `*`. |
+| Other characters | Literal, also `[`, `]`, `{` and `.`. | Literal. |
+
+- `**/generated.blood` matches `generated.blood` and `src/a/generated.blood`. `src/**` matches each file below `src/`. `sample.Counter.*` matches each method of `sample.Counter`.
+- One `./` at the start of a glob is ignored. On Windows, a `\` in a glob is the same as `/`.
+- A glob or a pattern that matches nothing is not an error.
+- These values give exit code 2: an empty value, and a glob that is only `./`, starts or ends with `/`, or contains a `..` segment.
+- If the exclusions remove every function, the exit code is 2.
+- Without `--lcov`, bloodwork still runs all tests of the project.
+
 ### Summary output
 
 `--summary` writes six lines to stdout. The summary always uses every analyzed function.
@@ -143,9 +179,9 @@ The table, the JSON output and both summaries give the same exit code for the sa
 
 | Exit code | Meaning |
 |---|---|
-| 0 | Every function has a score below the threshold (default 6). |
-| 1 | One or more functions have a score at or above the threshold, also when a display option hides them. |
-| 2 | Invalid input, an invalid or missing option value, a conflict of options or a tool error, for example malformed LCOV or JSON, or no function found. |
+| 0 | Every analyzed function that is not excluded has a score below the threshold (default 6). |
+| 1 | One or more of these functions have a score at or above the threshold, also when a display option hides them. |
+| 2 | Invalid input, an invalid or missing option value, a conflict of options or a tool error, for example malformed LCOV or JSON, no function found, or every function excluded. |
 
 A function without coverage data has coverage 0. If the source range of a function cannot be found, the command stops with exit code 2.
 

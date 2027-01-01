@@ -1,0 +1,43 @@
+namespace crap4blood
+
+@derive(Eq, Show)
+pub struct Exclusions {
+    globs: Vec<str> = []
+    names: Vec<str> = []
+}
+
+priv fn is_file_glob(glob: str) -> bool {
+    !glob.is_empty() && !glob.starts_with("/") && !glob.ends_with("/") && !glob.split("/").contains("..")
+}
+
+pub fn path_glob(text: str, rules: PathRules) -> Option<str> {
+    let slashed = match rules {
+        .Posix => text.clone(),
+        .Windows => text.replace("\\", "/"),
+    }
+    let glob = if slashed.starts_with("./") { slashed[2..slashed.len()].clone() } else { slashed }
+    if is_file_glob(glob) { .Some(glob) } else { .None }
+}
+
+// `reached[i]` is true when the pattern items so far match the first `i` items.
+priv fn step<T>(reached: Vec<bool>, p: T, items: Vec<T>, is_many: fn(T) -> bool, is_one: fn(T, T) -> bool) -> Vec<bool> {
+    let first = reached.index_of(true) ?? reached.len()
+    [if is_many(p) { i >= first } else { i > first && reached[i - 1] && is_one(p, items[i - 1]) } for i in 0..reached.len()]
+}
+
+priv fn matches<T>(items: Vec<T>, pattern: Vec<T>, is_many: fn(T) -> bool, is_one: fn(T, T) -> bool) -> bool {
+    pattern.fold([i == 0 for i in 0..=items.len()]) { reached, p => step(reached, p, items, is_many, is_one) }[items.len()]
+}
+
+pub fn matches_name(name: str, pattern: str) -> bool {
+    matches([c for c in name.chars()], [c for c in pattern.chars()], { p => p == '*' }, { p, c => p == '?' || p == c })
+}
+
+pub fn matches_path(file: str, glob: str) -> bool {
+    matches(file.split("/"), glob.split("/"), { p => p == "**" }, { p, segment => matches_name(segment, p) })
+}
+
+pub fn without_excluded(defs: Vec<Def>, exclusions: Exclusions) -> Vec<Def> {
+    let Exclusions { globs, names } = exclusions
+    defs.filter { d => !globs.any { g => matches_path(d.file, g) } && !names.any { n => matches_name(d.name, n) } }
+}

@@ -1,0 +1,7 @@
+FILE            LINE  FUNCTION             CC     COV  CRAP
+src/main.blood     7  sample.classify       2  100.0%  2.00
+src/main.blood    44  sample.main           1    0.0%  2.00
+src/main.blood     3  sample.identity       1  100.0%  1.00
+src/main.blood    30  sample.Counter.step   1  100.0%  1.00
+src/main.blood    35  sample.literals       1  100.0%  1.00
+PASS 5 functions

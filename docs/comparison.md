@@ -21,7 +21,7 @@ Tools:
 | Exit codes | 0 pass, 1 fail, 2 error | 0, 1 (a gate failed), 2 error | 0, 1, 2; `--no-fail` | Fails on the threshold; `--warn-only` | 1 when a function exceeds `--threshold` | 0, 1, 2 |
 | Coverage input | bloodwork by default, or any LCOV file | LCOV | LCOV | Runs cargo-llvm-cov, or a coverage JSON file | Instrumented tests | Scala `-coverage-out` data |
 | Missing coverage | Coverage 0 | pessimistic (0), optimistic (100) or skip | Same three policies | Not documented | Not documented | Not documented |
-| File and function selection | One package; excludes tests, `std/` and nested packages | `--path`, `--exclude`, `--include-tests`, workspaces, `-p` | `--src` (repeatable), `--exclude`, `.gitignore` | `--package`, `--exclude-path`, `--include-test-targets` | `--exclude-path`, `--exclude-fn`, `#[allow(crappy)]` | `--tasty` and `--coverage` (repeatable) |
+| File and function selection | One package; excludes tests, `std/` and nested packages; `--exclude`, `--exclude-fn` (repeatable) | `--path`, `--exclude`, `--include-tests`, workspaces, `-p` | `--src` (repeatable), `--exclude`, `.gitignore` | `--package`, `--exclude-path`, `--include-test-targets` | `--exclude-path`, `--exclude-fn`, `#[allow(crappy)]` | `--tasty` and `--coverage` (repeatable) |
 | Config file | No | `.cargo-crap.toml` | `crap.toml`, with presets, per-path thresholds and saved views | No | No | No |
 | Baseline or diff mode | No | `--baseline`, `--fail-regression`, `--base`, `--fail-changed` | `--baseline`, `--delta-gate` | No | No | No |
 | CI integration | Required `crap` job in GitHub Actions; exit code gate | GitHub Action, PR comment bot, badge, SARIF | Composite scorecard action, SARIF upload | CI on three operating systems | Exit code gate | GitHub Actions example, self-check |
@@ -33,6 +33,5 @@ Each item below is a candidate for later work. None is implemented by this compa
 | Candidate | In these tools |
 |---|---|
 | More output formats: Markdown, GitHub annotations, SARIF | cargo-crap, crap4rs |
-| Exclude paths or functions | cargo-crap, crap4rs, crap4rust, cargo-crappy |
 | Config file for the threshold and other options | cargo-crap, crap4rs |
 | Baseline mode that fails on a regression | cargo-crap, crap4rs |

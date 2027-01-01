@@ -1,0 +1,6 @@
+functions: 5
+passed: 5
+failed: 0
+average CRAP: 1.40
+worst: src/main.blood:7 sample.classify CRAP 2.00
+PASS 5 functions

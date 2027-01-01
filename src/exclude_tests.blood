@@ -1,0 +1,125 @@
+namespace crap4blood
+
+fn excluded_paths(glob: str, files: Vec<str>) -> Vec<str> {
+    files.filter { f => matches_path(f, glob) }
+}
+
+fn excluded_names(pattern: str, names: Vec<str>) -> Vec<str> {
+    names.filter { n => matches_name(n, pattern) }
+}
+
+test "a path glob without wildcards matches only the exact path" {
+    let files: Vec<str> = ["src/a.blood", "a.blood", "src/a.blood.blood", "lib/src/a.blood", "SRC/a.blood", "src/A.blood"]
+    assert excluded_paths("src/a.blood", files) == ["src/a.blood"]
+    assert excluded_paths("a.blood", files) == ["a.blood"]
+    assert excluded_paths("src", files) == []
+}
+
+test "a star in a path glob stays in one segment" {
+    let files: Vec<str> = ["a.blood", "src/.blood", "src/a.blood", "src/ab.blood", "src/x/a.blood"]
+    assert excluded_paths("*", files) == ["a.blood"]
+    assert excluded_paths("src/*", files) == ["src/.blood", "src/a.blood", "src/ab.blood"]
+    assert excluded_paths("src/*.blood", files) == ["src/.blood", "src/a.blood", "src/ab.blood"]
+    assert excluded_paths("src/a*.blood", files) == ["src/a.blood", "src/ab.blood"]
+    assert excluded_paths("*/*/*", files) == ["src/x/a.blood"]
+}
+
+test "a question mark in a path glob matches one Unicode character" {
+    let files: Vec<str> = ["src/.blood", "src/a.blood", "src/é.blood", "src/😀.blood", "src/ab.blood"]
+    assert excluded_paths("src/?.blood", files) == ["src/a.blood", "src/é.blood", "src/😀.blood"]
+    assert excluded_paths("src?a.blood", files) == []
+}
+
+test "two stars as a segment match zero or more segments" {
+    let files: Vec<str> = ["generated.blood", "src/generated.blood", "src/a/generated.blood", "src/a/b/generated.blood", "src/a/not_generated.blood"]
+    assert excluded_paths("**/generated.blood", files) == files.slice(0, 4)
+    assert excluded_paths("src/**/generated.blood", files) == files.slice(1, 4)
+    assert excluded_paths("src/**", files) == files.slice(1, 5)
+    assert excluded_paths("**", files) == files
+    assert excluded_paths("**/a/**", files) == files.slice(2, 5)
+    assert excluded_paths("**/**/b/*", files) == ["src/a/b/generated.blood"]
+}
+
+test "two stars inside a segment behave like one star" {
+    let files: Vec<str> = ["a.blood", "ab.blood", "a/b.blood"]
+    assert excluded_paths("a**.blood", files) == ["a.blood", "ab.blood"]
+    assert excluded_paths("***", files) == ["a.blood", "ab.blood"]
+}
+
+test "other characters in a path glob are literal" {
+    let files: Vec<str> = ["a.blood", "aXblood", "[ab].blood", "{a,b}.blood", "!a.blood", "a\\b.blood"]
+    for file in files {
+        assert excluded_paths(file, files) == [file.clone()]
+    }
+}
+
+test "a function pattern matches the full name with case" {
+    let names: Vec<str> = ["sample.untested", "untested", "sample.Untested", "sample.untested.inner", "sample.Counter.step", "sample.Counter.step.add"]
+    assert excluded_names("sample.untested", names) == ["sample.untested"]
+    assert excluded_names("untested", names) == ["untested"]
+    assert excluded_names("sample.Counter.*", names) == ["sample.Counter.step", "sample.Counter.step.add"]
+    assert excluded_names("*.inner", names) == ["sample.untested.inner"]
+    assert excluded_names("sample.?ntested", names) == ["sample.untested", "sample.Untested"]
+    assert excluded_names("*", names) == names
+}
+
+test "a function pattern has only two special characters" {
+    let names: Vec<str> = ["p.f", "pXf", "p.[f]", "p.é", "p.fg", "p/f"]
+    assert excluded_names("p.f", names) == ["p.f"]
+    assert excluded_names("p.[f]", names) == ["p.[f]"]
+    assert excluded_names("p.?", names) == ["p.f", "p.é"]
+    assert excluded_names("p?f", names) == ["p.f", "pXf", "p/f"]
+    assert excluded_names("p**f", names) == ["p.f", "pXf", "p/f"]
+}
+
+test "path_glob removes one leading ./ and keeps other text" {
+    assert path_glob("src/**", .Posix) == .Some("src/**")
+    assert path_glob("./src/a.blood", .Posix) == .Some("src/a.blood")
+    assert path_glob("././a.blood", .Posix) == .Some("./a.blood")
+    assert path_glob("..a/b..", .Posix) == .Some("..a/b..")
+}
+
+test "path_glob rejects globs that cannot name a source file" {
+    for bad in ["", "./", "/", "/src/a.blood", ".//a.blood", "src/", "..", "../a.blood", "src/../a.blood", "src/.."] {
+        assert path_glob(bad, .Posix) == .None
+        assert path_glob(bad, .Windows) == .None
+    }
+}
+
+test "path_glob changes a backslash only on Windows" {
+    assert path_glob(".\\src\\**", .Windows) == .Some("src/**")
+    assert path_glob("src\\*.blood", .Posix) == .Some("src\\*.blood")
+    for bad in ["\\src", "src\\", ".\\", "src\\..\\a.blood", "\\\\?\\C:\\a.blood"] {
+        assert path_glob(bad, .Windows) == .None
+        assert path_glob(bad, .Posix).is_some()
+    }
+}
+
+fn kept_names(exclusions: Exclusions) -> Vec<str> {
+    let defs: Vec<Def> = [
+        def("p.a", "src/a.blood", "fn", 1), def("p.b", "src/a.blood", "fn", 1),
+        def("p.c", "src/gen/c.blood", "fn", 1), def("p.d", "src/d.blood", "fn", 1),
+    ]
+    [d.name.clone() for d in without_excluded(defs, exclusions)]
+}
+
+test "a function is excluded when a glob or a pattern matches" {
+    assert kept_names(Exclusions {}) == ["p.a", "p.b", "p.c", "p.d"]
+    assert kept_names(Exclusions { globs: ["src/gen/**", "src/d.blood"] }) == ["p.a", "p.b"]
+    assert kept_names(Exclusions { names: ["p.a", "p.d"] }) == ["p.b", "p.c"]
+    assert kept_names(Exclusions { globs: ["src/gen/**"], names: ["p.c", "p.a"] }) == ["p.b", "p.d"]
+    assert kept_names(Exclusions { globs: ["none/**"], names: ["a", "P.A"] }) == ["p.a", "p.b", "p.c", "p.d"]
+    assert kept_names(Exclusions { globs: ["**"] }) == []
+}
+
+@budget(max_steps: 10000000)
+fn matches_in_budget(name: str, pattern: str) -> bool {
+    matches_name(name, pattern)
+}
+
+test "many wildcards do not make the matcher slow" {
+    let text = std.text.repeat("a", 200)
+    assert !matches_in_budget(text, "${std.text.repeat("*a", 100)}b")
+    assert matches_in_budget(text, std.text.repeat("*a", 100))
+    assert !matches_path(std.text.repeat("a/", 100), "${std.text.repeat("**/a/", 50)}b")
+}
