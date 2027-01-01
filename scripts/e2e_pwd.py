@@ -3,6 +3,7 @@
 Usage: python3 -I scripts/e2e_pwd.py BINARY
 It starts the binary directly, without a shell, on a copy of tests/sample with invented data only.
 """
+import os
 import shutil
 import subprocess
 import sys
@@ -14,8 +15,8 @@ FIXTURES = ROOT / "tests" / "fixtures"
 
 
 def start(binary, args, cwd, pwd):
-    """Run the binary with a clean environment. `pwd` is None (absent), or the value of PWD."""
-    env = {"PATH": "/usr/local/bin:/usr/bin:/bin"}
+    """Run the binary with the environment of this process, but with its own PWD. `pwd` is None (absent), or the value of PWD."""
+    env = {k: v for k, v in os.environ.items() if k != "PWD"}
     if pwd is not None:
         env["PWD"] = str(pwd)
     done = subprocess.run([binary, *map(str, args)], cwd=cwd, env=env, capture_output=True, text=True, check=False)

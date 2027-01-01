@@ -27,6 +27,12 @@ class CheckRepoTest(unittest.TestCase):
         self.assertEqual(check_text("src/main.blood", "namespace crap4blood\n// no PWD here\n"), [])
         self.assertEqual(check_text("README.md", read), [])
 
+    def test_e2e_python_must_not_set_path(self):
+        bad = 'env = {"PATH": "/usr/bin"}'
+        self.assertTrue(check_text("scripts/e2e_pwd.py", bad))
+        self.assertEqual(check_text("scripts/e2e_pwd.py", 'env = dict(os.environ)'), [])
+        self.assertEqual(check_text("scripts/other.py", bad), [])
+
     def test_a_test_must_set_only_variables_that_src_reads(self):
         test = 'test "t" {\n    std.sys.Env.Test.set("PWD", "/")\n}'
         self.assertEqual(check_env_sets({"src/main_tests.blood": test, "src/main.blood": "namespace crap4blood"}),

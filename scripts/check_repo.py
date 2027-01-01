@@ -137,6 +137,8 @@ def check_text(path, text):
             errors.append(f"{path}: production code must not read the environment variable PWD")
         if not text.lstrip().startswith("namespace crap4blood") and not re.search(r"^namespace crap4blood\b", text, re.M):
             errors.append(f"{path}: missing namespace crap4blood")
+    if path.startswith("scripts/e2e") and path.endswith(".py") and re.search(r"[\"']PATH[\"']\s*:", text):
+        errors.append(f"{path}: an e2e script must not set PATH, the toolchain can be in another directory")
     if path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml")):
         if re.search(r"continue-on-error:\s*true", text):
             errors.append(f"{path}: continue-on-error is not allowed")
