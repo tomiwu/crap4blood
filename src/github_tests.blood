@@ -1,0 +1,29 @@
+namespace crap4blood
+
+test "GitHub gets one annotation for each failing function in the selected order" {
+    let rows: Vec<Scored> = [row("src/b.blood", 15, "p.f", 4, 0.0), row("src/a.blood", 7, "p.g", 6, 1.0), row("src/a.blood", 1, "p.h", 1, 1.0)]
+    assert render_github(rows, 6.0, Display { sort: .File }) == "::error file=src/a.blood,line=7,endLine=8,title=CRAP::p.g has CRAP 6.00, threshold 6.00\n::error file=src/b.blood,line=15,endLine=16,title=CRAP::p.f has CRAP 20.00, threshold 6.00\n"
+}
+
+test "GitHub compares the exact score and not the rounded score" {
+    let rows: Vec<Scored> = [row("a", 1, "p.f", 3, 0.5)]
+    assert render_github(rows, 4.125, Display {}).ends_with("p.f has CRAP 4.13, threshold 4.13\n")
+    assert render_github(rows, 4.126, Display {}) == ""
+}
+
+test "GitHub gets no output when no displayed function fails" {
+    let rows: Vec<Scored> = [row("a", 1, "p.f", 1, 1.0), row("b", 1, "p.g", 4, 0.0)]
+    assert render_github(rows, 99.0, Display {}) == ""
+    assert render_github(rows, 99.0, Display { filter: .Failed }) == ""
+    assert render_github(rows, 6.0, Display { sort: .File, top: .Some(1) }) == ""
+}
+
+test "GitHub text escapes the percent sign first" {
+    assert command_data("50%\r\n%0A a:b,c") == "50%25%0D%0A%250A a:b,c"
+    assert command_property("C:\\a,b%\r\n") == "C%3A\\a%2Cb%25%0D%0A"
+}
+
+test "a newline in a name does not make a second annotation" {
+    let text = render_github([row("a\n::error::x,y", 1, "p.f\r\n::error::z", 4, 0.0)], 6.0, Display {})
+    assert text == "::error file=a%0A%3A%3Aerror%3A%3Ax%2Cy,line=1,endLine=2,title=CRAP::p.f%0D%0A::error::z has CRAP 20.00, threshold 6.00\n"
+}

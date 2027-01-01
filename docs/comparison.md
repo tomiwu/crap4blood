@@ -16,7 +16,7 @@ Tools:
 |---|---|---|---|---|---|---|
 | Formula | cc² × (1 − cov)³ + cc, cyclomatic | Same formula, cyclomatic | Same formula, cognitive by default, cyclomatic optional | Same formula, cognitive; `?` is not counted | CRAP × idiom penalty, cyclomatic | Same formula, cyclomatic |
 | Default threshold | 6, fails when score ≥ threshold | 30 | 15 (strict 8, lenient 25) | 30, plus a project threshold on the percentage of failing functions | 30 | 6 |
-| Output formats | Table, JSON; `--summary` for both | human, json, github, markdown, pr-comment, sarif, shields | table, json, markdown, csv, sarif, html, advice, scorecard-row, github-annotations | human, json | Clippy-style diagnostics | agent (one line per unit), human |
+| Output formats | `--format table\|json\|markdown\|github\|sarif`; `--summary` for table, JSON and Markdown | human, json, github, markdown, pr-comment, sarif, shields | table, json, markdown, csv, sarif, html, advice, scorecard-row, github-annotations | human, json | Clippy-style diagnostics | agent (one line per unit), human |
 | Sorting and filtering | `--sort crap\|file\|coverage\|cc\|name`, `--top`, `--failed`; not with `--summary` | `--sort crap\|file`, `--top`, `--min`, `--allow`, `--summary` | `--sort-by`, `--top`, `--only-failing`, coverage bounds, `--group-by file`, `--diff` | Sorted by score | `--top` | `--all` lists every unit |
 | Exit codes | 0 pass, 1 fail, 2 error | 0, 1 (a gate failed), 2 error | 0, 1, 2; `--no-fail` | Fails on the threshold; `--warn-only` | 1 when a function exceeds `--threshold` | 0, 1, 2 |
 | Coverage input | bloodwork by default, or any LCOV file | LCOV | LCOV | Runs cargo-llvm-cov, or a coverage JSON file | Instrumented tests | Scala `-coverage-out` data |
@@ -24,7 +24,7 @@ Tools:
 | File and function selection | One package; excludes tests, `std/` and nested packages; `--exclude`, `--exclude-fn` (repeatable) | `--path`, `--exclude`, `--include-tests`, workspaces, `-p` | `--src` (repeatable), `--exclude`, `.gitignore` | `--package`, `--exclude-path`, `--include-test-targets` | `--exclude-path`, `--exclude-fn`, `#[allow(crappy)]` | `--tasty` and `--coverage` (repeatable) |
 | Config file | No | `.cargo-crap.toml` | `crap.toml`, with presets, per-path thresholds and saved views | No | No | No |
 | Baseline or diff mode | No | `--baseline`, `--fail-regression`, `--base`, `--fail-changed` | `--baseline`, `--delta-gate` | No | No | No |
-| CI integration | Required `crap` job in GitHub Actions; exit code gate | GitHub Action, PR comment bot, badge, SARIF | Composite scorecard action, SARIF upload | CI on three operating systems | Exit code gate | GitHub Actions example, self-check |
+| CI integration | Required `crap` job in GitHub Actions; exit code gate; annotations, job summary and SARIF output | GitHub Action, PR comment bot, badge, SARIF | Composite scorecard action, SARIF upload | CI on three operating systems | Exit code gate | GitHub Actions example, self-check |
 
 ## Missing features
 
@@ -32,6 +32,5 @@ Each item below is a candidate for later work. None is implemented by this compa
 
 | Candidate | In these tools |
 |---|---|
-| More output formats: Markdown, GitHub annotations, SARIF | cargo-crap, crap4rs |
 | Config file for the threshold and other options | cargo-crap, crap4rs |
 | Baseline mode that fails on a regression | cargo-crap, crap4rs |

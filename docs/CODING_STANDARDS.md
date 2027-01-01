@@ -4,7 +4,7 @@ Scope: all Blood code in this repository. Use Blood 0.0.30 and the standard `pac
 
 ## 1. Design
 
-1. **Keep each concern in its own file.** The modules are `main`, `outline`, `exclude`, `lcov`, `ranges`, `score` and `report`. Reason: a change then touches a small part of the code.
+1. **Keep each concern in its own file.** The modules are `main`, `outline`, `exclude`, `lcov`, `ranges`, `score`, `report`, `markdown`, `github` and `sarif`. Reason: a change then touches a small part of the code.
 2. **Compose the pipeline in `src/main.blood`.** Read, map, score and write. Reason: each step is easy to test alone.
 3. **Model the domain with structs and enums.** Use `Option` for a value that can be absent. Reason: the compiler finds mix-ups.
 4. **Use a trait or a service only when there are two or more real implementations, or when a test needs a replacement.** Reason: an abstraction has a cost.

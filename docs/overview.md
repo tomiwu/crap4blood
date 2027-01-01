@@ -4,7 +4,7 @@
 Blood project
    |-- blood map src --outline --json --> outline --> exclude --> functions and cc --+
    |                                                                                 |
-   |-- bloodwork --lcov FILE  (or --lcov FILE from the user) --> lcov ---------------+--> ranges --> score --> report
+   |-- bloodwork --lcov FILE  (or --lcov FILE from the user) --> lcov ---------------+--> ranges --> score --> report (markdown, github, sarif)
    |
    +-- source files --------------------------------------------------------------> ranges
 ```
@@ -15,8 +15,9 @@ Blood project
 4. `src/lcov.blood` reads the coverage data.
 5. `src/ranges.blood` finds the line range of each function and calculates its coverage.
 6. `src/score.blood` calculates the CRAP score.
-7. `src/report.blood` selects and sorts the displayed functions. It makes the table or the JSON report, or a summary in one of these formats.
-8. `src/main.blood` writes the report and returns the exit code.
+7. `src/report.blood` selects and sorts the displayed functions. It makes the table, the JSON report and the summary, and it selects the module for the other formats.
+8. `src/markdown.blood` makes the Markdown table and the Markdown summary. `src/github.blood` makes the GitHub annotations. `src/sarif.blood` makes the SARIF report.
+9. `src/main.blood` writes the report and returns the exit code.
 
 Only `src/main.blood` does input and output. The other modules are pure.
 

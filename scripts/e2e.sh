@@ -166,8 +166,72 @@ done
 expect_usage_error --exclude-fn ""
 expect_usage_error --exclude
 expect_usage_error --exclude-fn
+# expect_same FILE NAME: the last output must be FILE.
+expect_same() {
+  diff -u "$1" "$tmp/out" || { echo "e2e FAIL: $2 differs" >&2; exit 1; }
+}
+# --format selects one of five formats. All formats give the same exit code. --json is the same as --format json.
+full=("$bin" tests/sample --lcov "$fixtures/sample-full.lcov")
+expect_exit 1 "--format table" "${sample[@]}" --format table
+expect_same "$fixtures/sample.expected" "--format table"
+expect_exit 1 "--format json" "${sample[@]}" --format json
+expect_same "$fixtures/sample.expected.json" "--format json"
+expect_exit 1 "--json --format json" "${sample[@]}" --json --format json
+expect_same "$fixtures/sample.expected.json" "--json --format json"
+expect_exit 1 "--format markdown" "${sample[@]}" --format markdown
+expect_same "$fixtures/sample.expected.md" "--format markdown"
+expect_exit 1 "--format github" "${sample[@]}" --format github
+expect_same "$fixtures/sample.expected.github" "--format github"
+expect_exit 1 "--format sarif" "${sample[@]}" --format sarif
+expect_same "$fixtures/sample.expected.sarif" "--format sarif"
+# sarif_results COUNT NAME: the last output must be SARIF 2.1.0 with COUNT results.
+sarif_results() {
+  python3 -I -c 'import json, sys
+log = json.load(open(sys.argv[1], encoding="utf-8"))
+sys.exit(log["version"] != "2.1.0" or len(log["runs"][0]["results"]) != int(sys.argv[2]))' "$tmp/out" "$1" ||
+    { echo "e2e FAIL: $2: SARIF is not valid or does not have $1 results" >&2; exit 1; }
+}
+sarif_results 1 "--format sarif"
+expect_exit 0 "--format markdown, all functions pass" "${full[@]}" --format markdown
+[ "$(grep -c '| PASS |$' "$tmp/out")" -eq 6 ] || { echo "e2e FAIL: Markdown does not have 6 PASS rows" >&2; exit 1; }
+[ "$(tail -n 1 "$tmp/out")" = 'PASS 6 functions' ] || { echo "e2e FAIL: Markdown has no PASS line" >&2; exit 1; }
+expect_exit 0 "--format github, all functions pass" "${full[@]}" --format github
+expect_same /dev/null "--format github, all functions pass"
+expect_exit 0 "--format sarif, all functions pass" "${full[@]}" --format sarif
+sarif_results 0 "--format sarif, all functions pass"
+# The display options and the exclusions apply to the new formats. A hidden failure keeps exit code 1.
+expect_exit 1 "--format markdown --failed" "${sample[@]}" --format markdown --failed
+sed -e '/| PASS |$/d' "$fixtures/sample.expected.md" >"$tmp/failed.md"
+expect_same "$tmp/failed.md" "--format markdown --failed"
+expect_exit 1 "--format github --sort file --top 1 hides the failing function" "${sample[@]}" --format github --sort file --top 1
+expect_same /dev/null "--format github --sort file --top 1"
+expect_exit 1 "--format sarif --sort file --top 1 hides the failing function" "${sample[@]}" --format sarif --sort file --top 1
+sarif_results 0 "--format sarif --sort file --top 1"
+expect_exit 0 "--format markdown with exclusions" "${both[@]}" --format markdown
+sed -e '/| FAIL |$/d' -e 's/^FAIL .*/PASS 5 functions/' "$fixtures/sample.expected.md" >"$tmp/exclude.md"
+expect_same "$tmp/exclude.md" "--format markdown with exclusions"
+expect_exit 0 "--format github with exclusions" "${both[@]}" --format github
+expect_same /dev/null "--format github with exclusions"
+expect_exit 0 "--format sarif with exclusions" "${both[@]}" --format sarif
+sarif_results 0 "--format sarif with exclusions"
+expect_exit 1 "--summary --format table" "${sample[@]}" --summary --format table
+expect_same "$fixtures/sample-summary.expected" "--summary --format table"
+expect_exit 1 "--summary --format json" "${sample[@]}" --summary --format json
+expect_same "$fixtures/sample-summary.expected.json" "--summary --format json"
+expect_exit 1 "--summary --format markdown" "${sample[@]}" --summary --format markdown
+expect_same "$fixtures/sample-summary.expected.md" "--summary --format markdown"
+for other in table markdown github sarif; do
+  expect_usage_error --json --format "$other"
+  expect_usage_error --format "$other" --json
+done
+for bad in xml JSON ""; do
+  expect_usage_error --format "$bad"
+done
+expect_usage_error --format
+expect_usage_error --summary --format github
+expect_usage_error --format sarif --summary
 # The score 20 of sample.untested is a boundary: a score equal to the threshold fails.
-for format in "" "--json"; do
+for format in "" "--json" "--format markdown" "--format github" "--format sarif"; do
   expect_exit 1 "--threshold 20 $format (score equals threshold)" "$bin" tests/sample --lcov "$fixtures/sample.lcov" --threshold 20 $format
   expect_exit 0 "--threshold 20.5 $format" "$bin" tests/sample --lcov "$fixtures/sample.lcov" --threshold 20.5 $format
   expect_exit 1 "--threshold 1 $format" "$bin" tests/sample --lcov "$fixtures/sample-full.lcov" --threshold 1 $format

@@ -86,6 +86,9 @@ class CheckRepoTest(unittest.TestCase):
                 "src/ranges.blood": 8,
                 "src/main.blood": 3,
                 "src/exclude.blood": 1,
+                "src/markdown.blood": 0,
+                "src/github.blood": 0,
+                "src/sarif.blood": 1,
             },
         )
         text = "// a\nlet x = 1 // b\n// c\n"
