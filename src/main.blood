@@ -195,10 +195,22 @@ pub fn report(project: str, dir: str, outline: str, hits: Vec<Hit>, threshold: f
     exit_code(rows, threshold)
 }
 
-// The absolute path of the project. LCOV files can have absolute paths.
-priv fn absolute_root(project: str) -> str needs { std.sys.Env } fails { CliError } {
-    let .Some(pwd) = std.sys.Env.var("PWD") else { fail CliError { message: "PWD is not set" } }
-    std.path.normalize(std.path.join(pwd, project))
+// The working directory of a finished `std.sys.Fs.resolve(".")`. A failed call is an error.
+pub fn working_dir_text(r: Result<str, std.sys.IoError>) -> str fails { CliError } {
+    match r {
+        .Ok(dir) => dir.clone(),
+        .Err(_) => fail CliError { message: "cannot get the working directory" },
+    }
+}
+
+priv fn working_dir() -> str needs { std.sys.Fs } fails { CliError } {
+    working_dir_text(try std.sys.Fs.resolve("."))?
+}
+
+// The absolute path of the project. LCOV files can have absolute paths. The operating system gives the working
+// directory. The PWD environment variable can be absent or wrong.
+priv fn absolute_root(project: str) -> str needs { std.sys.Fs } fails { CliError } {
+    project_root(working_dir()?, project, std.path.host_flavor() == std.path.PathFlavor.Windows)
 }
 
 // The bloodwork command that measures the sources in `dir` and writes LCOV to `lcov`. It has no shell.

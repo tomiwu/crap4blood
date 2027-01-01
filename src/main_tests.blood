@@ -202,20 +202,45 @@ fn dispatch_fails(items: Vec<str>) -> bool needs { std.sys.Env, std.sys.Fs, std.
 test "dispatch rejects a missing or malformed LCOV file" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Process.Test } {
         setup_project()?
-        std.sys.Env.Test.set("PWD", "/")
         assert dispatch_fails(["/p", "--lcov", "/p/none.info"])
         std.sys.write_text("/p/bad.info", "SF:a\nDA:x,1\n")?
         assert dispatch_fails(["/p", "--lcov", "/p/bad.info"])
     }
 }
 
-test "dispatch needs PWD and a manifest" {
+test "dispatch needs a manifest" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Process.Test } {
         setup_project()?
         std.sys.write_text("/p/ok.info", "SF:src/a.blood\nDA:3,1\nend_of_record\n")?
-        assert dispatch_fails(["/p", "--lcov", "/p/ok.info"])
-        std.sys.Env.Test.set("PWD", "/")
-        assert dispatch_fails(["/nope", "--lcov", "/p/ok.info"])
+        let r = try dispatch(["/nope", "--lcov", "/p/ok.info"])
+        assert r is .Err(e) && e.message == "cannot read /nope/package.blood"
+    }
+}
+
+test "dispatch does not read PWD" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Process.Test } {
+        setup_project()?
+        std.sys.write_text("/p/abs.info", "SF:/p/src/a.blood\nDA:3,1\nend_of_record\n")?
+        for pwd in ["/other", ""] {
+            std.sys.Env.Test.set("PWD", pwd)
+            let r = try dispatch(["/p", "--lcov", "/p/abs.info"])
+            assert r is .Err(e) && e.message.starts_with("invalid outline JSON")
+        }
+        assert std.sys.Env.var("PWD") == .Some("")
+    }
+}
+
+test "working_dir_text returns the directory or an error" {
+    let ok: Result<str, std.sys.IoError> = .Ok("/work")
+    assert working_dir_text(ok)? == "/work"
+    let bad: Result<str, std.sys.IoError> = .Err(std.sys.io(.NotFound, "."))
+    let e = try working_dir_text(bad)
+    assert e is .Err(m) && m.message == "cannot get the working directory"
+}
+
+test "working_dir gives the directory of the file system" {
+    provide { std.sys.MemFs } {
+        assert working_dir()? == "."
     }
 }
 
@@ -239,7 +264,6 @@ test "run_main with a project fails when blood map gives no JSON" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Process.Test } {
         setup_project()?
         std.sys.write_text("/p/ok.info", "SF:src/a.blood\nDA:3,1\nend_of_record\n")?
-        std.sys.Env.Test.set("PWD", "/")
         std.sys.Env.Test.push_arg("/p")
         std.sys.Env.Test.push_arg("--lcov")
         std.sys.Env.Test.push_arg("/p/ok.info")
@@ -284,7 +308,6 @@ test "dispatch without --lcov fails when bloodwork writes no LCOV file and remov
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Process.Test } {
         setup_project()?
         std.sys.Fs.make_dir_all("/tmp")?
-        std.sys.Env.Test.set("PWD", "/")
         let r = try dispatch(["/p"])
         assert r is .Err(e) && e.message == "bloodwork wrote no LCOV file"
         assert std.sys.Fs.list("/tmp")?.is_empty()
@@ -328,7 +351,6 @@ test "dispatch without --lcov measures the coverage, keeps stdout for the report
         provide { FakeBloodwork(0) } {
             setup_project()?
             std.sys.Fs.make_dir_all("/tmp")?
-            std.sys.Env.Test.set("PWD", "/")
             let r = try dispatch(["/p"])
             assert r is .Err(e) && e.message.starts_with("invalid outline JSON")
             assert std.sys.Stdio.Capture.stderr_text()? == "bw out\nbw err\n"
@@ -343,7 +365,6 @@ test "dispatch without --lcov reports bloodwork failures, shows its output and r
         provide { FakeBloodwork(2) } {
             setup_project()?
             std.sys.Fs.make_dir_all("/tmp")?
-            std.sys.Env.Test.set("PWD", "/")
             let r = try dispatch(["/p"])
             assert r is .Err(e) && e.message == "bloodwork failed with exit code 2"
             assert std.sys.Stdio.Capture.stderr_text()? == "bw out\nbw err\n"
@@ -357,7 +378,6 @@ test "dispatch without --lcov fails when the private directory exists and leaves
         provide { FakeBloodwork(0) } {
             setup_project()?
             std.sys.Fs.make_dir_all("/tmp/crap4blood-4242")?
-            std.sys.Env.Test.set("PWD", "/")
             let r = try dispatch(["/p"])
             assert r is .Err(e) && e.message == "cannot create the temporary directory /tmp/crap4blood-4242"
             assert std.sys.Fs.exists("/tmp/crap4blood-4242")?
@@ -379,7 +399,6 @@ test "dispatch with --lcov does not run bloodwork" {
         setup_project()?
         std.sys.Fs.make_dir_all("/tmp")?
         std.sys.write_text("/p/ok.info", "SF:src/a.blood\nDA:3,1\nend_of_record\n")?
-        std.sys.Env.Test.set("PWD", "/")
         let r = try dispatch(["/p", "--lcov", "/p/ok.info"])
         assert r is .Err(e) && e.message.starts_with("invalid outline JSON")
         assert std.sys.Fs.list("/tmp")?.is_empty()

@@ -17,6 +17,16 @@ priv fn root_prefix(root: str) -> str {
     if root.ends_with("/") { root.clone() } else { "$root/" }
 }
 
+priv fn slashes(path: str, windows: bool) -> str {
+    if windows { path.replace("\\", "/") } else { path.clone() }
+}
+
+// The absolute root of `project`, from the working directory `cwd`. On Windows, a backslash is a separator and
+// the root has forward slashes. On other systems, a backslash can be part of a file name and stays.
+pub fn project_root(cwd: str, project: str, windows: bool) -> str {
+    std.path.normalize(std.path.join(slashes(cwd, windows), slashes(project, windows)))
+}
+
 // Make a path relative to the project root. A relative path starts at the root. A backslash is a separator. The `.`
 // and `..` parts go first, so `/root/../other/a` stays outside the root. A path outside the root stays absolute.
 pub fn normalize_path(path: str, root: str) -> str {

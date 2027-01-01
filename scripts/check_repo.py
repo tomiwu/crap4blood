@@ -17,6 +17,7 @@ SECRET_PATTERNS = [
 ]
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 ALLOWED_EMAIL = re.compile(r"@(?:example\.(?:com|org|invalid)|users\.noreply\.github\.com)$|@localhost$")
+PWD_READ = re.compile(r"\"PWD\"")
 EFFECTS = re.compile(r"\bstd\.sys\.(?:Fs|Process|Stdio|Env)\b|\bstd\.os\.")
 
 
@@ -118,6 +119,8 @@ def check_text(path, text):
         is_test = base.endswith("_tests.blood")
         if not is_test and path != "src/main.blood" and EFFECTS.search(text):
             errors.append(f"{path}: side effects are allowed only in src/main.blood")
+        if not is_test and PWD_READ.search(text):
+            errors.append(f"{path}: production code must not read the environment variable PWD")
         if not text.lstrip().startswith("namespace crap4blood") and not re.search(r"^namespace crap4blood\b", text, re.M):
             errors.append(f"{path}: missing namespace crap4blood")
     if path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml")):

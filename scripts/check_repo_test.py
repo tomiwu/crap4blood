@@ -19,6 +19,14 @@ class CheckRepoTest(unittest.TestCase):
         self.assertTrue(check_text("src/score.blood", "namespace crap4blood\nstd.sys.Fs.read_text(p)"))
         self.assertTrue(check_text(CI, "continue-on-error: true"))
 
+    def test_production_code_must_not_read_pwd(self):
+        read = 'namespace crap4blood\nlet p = std.sys.Env.var("PWD")'
+        self.assertTrue(check_text("src/main.blood", read))
+        self.assertTrue(check_text("src/lcov.blood", 'namespace crap4blood\nlet n = "PWD"'))
+        self.assertEqual(check_text("src/main_tests.blood", read), [])
+        self.assertEqual(check_text("src/main.blood", "namespace crap4blood\n// no PWD here\n"), [])
+        self.assertEqual(check_text("README.md", read), [])
+
     def test_accepts_clean_files(self):
         self.assertEqual(check_text("src/main.blood", "namespace crap4blood\nstd.sys.Fs.read_text(p)"), [])
         self.assertEqual(check_text(".sandcastle/.env.example", "GH_PAT_CRAP4BLOOD="), [])

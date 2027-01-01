@@ -89,4 +89,6 @@ expect_exit 2 "missing LCOV file" "$bin" tests/sample --lcov "$fixtures/none.lco
 expect_exit 2 "missing project" "$bin" tests/none --lcov "$fixtures/sample.lcov"
 expect_exit 0 "--version" "$bin" --version
 expect_exit 0 "--help" "$bin" --help
+# The tool gets the working directory from the operating system and does not need PWD.
+python3 -I scripts/e2e_pwd.py "$bin"
 echo "e2e: all checks passed"
