@@ -1,0 +1,185 @@
+namespace crap4blood
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Status {
+    Regression
+    New
+    Changed
+    Unchanged
+}
+
+pub struct Change {
+    row: Scored
+    old: Option<f64>
+    status: Status
+}
+
+pub struct Comparison {
+    changes: Vec<Change>
+    removed: Vec<Scored>
+}
+
+priv fn is_regression(crap: f64, old: Option<f64>, threshold: f64) -> bool {
+    exceeds(crap, threshold) && match old { .Some(b) => crap > b, .None => true }
+}
+
+priv fn status_of(crap: f64, old: Option<f64>, threshold: f64) -> Status {
+    match old {
+        _ if is_regression(crap, old, threshold) => .Regression,
+        .None => .New,
+        .Some(b) if b == crap => .Unchanged,
+        .Some(_) => .Changed,
+    }
+}
+
+priv fn same_function(a: Scored, b: Scored) -> bool {
+    a.file == b.file && a.name == b.name
+}
+
+priv fn saved_crap(baseline: Vec<Scored>, row: Scored) -> Option<f64> {
+    match (baseline.find { b => same_function(b, row) }) {
+        .Some(b) => .Some(b.crap),
+        .None => .None,
+    }
+}
+
+priv fn change(r: Scored, old: Option<f64>, threshold: f64) -> Change {
+    Change { row: r.clone(), old, status: status_of(r.crap, old, threshold) }
+}
+
+pub fn compare(rows: Vec<Scored>, baseline: Vec<Scored>, threshold: f64) -> Comparison {
+    let gone = [r.clone() for r in baseline if (rows.find { c => same_function(c, r) }).is_none()]
+    Comparison {
+        changes: [change(r, saved_crap(baseline, r), threshold) for r in rows],
+        removed: sort_rows(gone, .Name).sorted_by_key { r => r.file.clone() },
+    }
+}
+
+priv fn count_status(c: Comparison, status: Status) -> u64 {
+    c.changes.count { x => x.status == status }
+}
+
+pub fn regressions(c: Comparison) -> u64 {
+    count_status(c, .Regression)
+}
+
+priv fn displayed_changes(c: Comparison, display: Display) -> Vec<Change> {
+    let shown = match display.filter {
+        .All => c.changes.filter { x => x.status != .Unchanged },
+        .Failed => c.changes.filter { x => x.status == .Regression },
+    }
+    shown.slice(0, std.num.min(display.top ?? shown.len(), shown.len()))
+}
+
+priv fn displayed_regressions(c: Comparison, display: Display) -> Vec<Scored> {
+    [x.row.clone() for x in displayed_changes(c, display) if x.status == .Regression]
+}
+
+priv fn status_text(status: Status) -> str {
+    match status {
+        .Regression => "REGRESSION",
+        .New => "NEW",
+        .Changed => "CHANGED",
+        .Unchanged => "UNCHANGED",
+    }
+}
+
+priv fn old_score(old: Option<f64>) -> str {
+    match old { .Some(b) => fixed(b, 100, 2), .None => "none" }
+}
+
+priv fn gate_line(c: Comparison) -> str {
+    let n = regressions(c)
+    "${if n == 0 { "PASS" } else { "FAIL" }} $n regressions\n"
+}
+
+priv fn change_table(c: Comparison, display: Display) -> str {
+    let changed = [
+        "${status_text(x.status)} ${x.row.file}:${x.row.start} ${x.row.name} ${old_score(x.old)} -> ${fixed(x.row.crap, 100, 2)}\n"
+        for x in displayed_changes(c, display)
+    ]
+    let removed = ["REMOVED ${r.file} ${r.name}\n" for r in c.removed]
+    "${std.text.join(changed, "")}${std.text.join(removed, "")}${gate_line(c)}"
+}
+
+priv fn change_markdown(c: Comparison, display: Display) -> str {
+    let header = "| FILE | LINE | FUNCTION | BASELINE | CRAP | STATUS |\n|---|---:|---|---:|---:|---|\n"
+    let changed = [
+        "| ${markdown_text(x.row.file)} | ${x.row.start} | ${markdown_text(x.row.name)} | ${old_score(x.old)} | ${fixed(x.row.crap, 100, 2)} | ${status_text(x.status)} |\n"
+        for x in displayed_changes(c, display)
+    ]
+    let removed = [
+        "| ${markdown_text(r.file)} |  | ${markdown_text(r.name)} | ${fixed(r.crap, 100, 2)} |  | REMOVED |\n"
+        for r in c.removed
+    ]
+    "$header${std.text.join(changed, "")}${std.text.join(removed, "")}\n${gate_line(c)}"
+}
+
+@derive(std.Json)
+priv struct JsonChange {
+    name: str
+    file: str
+    status: Status
+    baseline_crap: Option<f64>
+}
+
+@derive(std.Json)
+priv struct JsonRemoved {
+    name: str
+    file: str
+    crap: f64
+}
+
+@derive(std.Json)
+priv struct JsonBaseline {
+    regressions: u64
+    new: u64
+    changed: u64
+    unchanged: u64
+    changes: Vec<JsonChange>
+    removed: Vec<JsonRemoved>
+}
+
+@derive(std.Json)
+priv struct JsonComparison {
+    threshold: f64
+    passed: bool
+    functions: Vec<Scored>
+    baseline: JsonBaseline
+}
+
+priv fn change_json(c: Comparison, threshold: f64, display: Display) -> str {
+    let shown = displayed_changes(c, display)
+    let baseline = JsonBaseline {
+        regressions: regressions(c),
+        new: count_status(c, .New),
+        changed: count_status(c, .Changed),
+        unchanged: count_status(c, .Unchanged),
+        changes: [JsonChange { name: x.row.name.clone(), file: x.row.file.clone(), status: x.status, baseline_crap: x.old } for x in shown],
+        removed: [JsonRemoved { name: r.name.clone(), file: r.file.clone(), crap: r.crap } for r in c.removed],
+    }
+    "${std.json.encode(JsonComparison { threshold, passed: regressions(c) == 0, functions: [x.row.clone() for x in shown], baseline })}\n"
+}
+
+priv fn render_changes(c: Comparison, threshold: f64, format: Format, display: Display) -> str {
+    match format {
+        .Table => change_table(c, display),
+        .Json => change_json(c, threshold, display),
+        .Markdown => change_markdown(c, display),
+        .Github | .Sarif => render_full(displayed_regressions(c, display), threshold, format, Display { sort: display.sort }),
+    }
+}
+
+priv fn comparison_summary(c: Comparison, threshold: f64) -> Summary {
+    let failed = regressions(c)
+    let all = summarize([x.row.clone() for x in c.changes], threshold)
+    Summary { passed: all.functions - failed, failed, removed: .Some(c.removed.len()), ..all }
+}
+
+pub fn render_comparison(c: Comparison, threshold: f64, view: View) -> str {
+    match view {
+        .Full(format, display) => render_changes(c, threshold, format, display),
+        .Summary(format) => render_summary(comparison_summary(c, threshold), threshold, format, gate_line(c)),
+    }
+}

@@ -100,7 +100,7 @@ fn kept_names(exclusions: Exclusions) -> Vec<str> {
         def("p.a", "src/a.blood", "fn", 1), def("p.b", "src/a.blood", "fn", 1),
         def("p.c", "src/gen/c.blood", "fn", 1), def("p.d", "src/d.blood", "fn", 1),
     ]
-    [d.name.clone() for d in without_excluded(defs, exclusions)]
+    [d.name.clone() for d in defs if !is_excluded(d.file, d.name, exclusions)]
 }
 
 test "a function is excluded when a glob or a pattern matches" {

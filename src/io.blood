@@ -34,11 +34,28 @@ priv fn path_exists(path: str) -> bool needs { std.sys.Fs } fails { CliError } {
     std.sys.Fs.exists(path) ?? fail CliError { message: "cannot check $path" }
 }
 
-priv fn load_defs(project: str, dir: str, json: str, rules: PathRules) -> Vec<Def> needs { std.sys.Fs } fails { CliError } {
+priv fn outline_defs(json: str, rules: PathRules) -> Vec<Def> fails { CliError } {
     let parsed = try { parse_outline(json)? } catch { OutlineError { reason } => fail CliError { message: reason.clone() } }
-    let all = [Def { file: slash_file(d.file, rules), name: d.name.clone(), kind: d.kind.clone(), cc: d.cc } for d in parsed]
+    [Def { file: slash_file(d.file, rules), name: d.name.clone(), kind: d.kind.clone(), cc: d.cc } for d in parsed]
+}
+
+priv fn load_defs(project: str, dir: str, all: Vec<Def>) -> Vec<Def> needs { std.sys.Fs } fails { CliError } {
     let nested = [d.clone() for d in parent_dirs(all) if path_exists("$project/$d/package.blood")?]
     select_functions(all, dir, nested)
+}
+
+priv fn load_baseline(file: str, exclusions: Exclusions) -> Vec<Scored> needs { std.sys.Fs } fails { CliError } {
+    let text = read_text(file)?
+    let rows = try { parse_baseline(text)? } catch { BaselineError { reason } => fail CliError { message: "invalid baseline $file: $reason" } }
+    rows.filter { r => !is_excluded(r.file, r.name, exclusions) }
+}
+
+priv fn write_baseline(file: str, text: str, inputs: Vec<str>) -> () needs { std.sys.Fs } fails { CliError } {
+    let target = std.sys.Fs.resolve(file) ?? fail CliError { message: "cannot resolve $file" }
+    if [physical_alias(i) for i in inputs].any({ a => a.to == target }) {
+        fail CliError { message: "--write-baseline must not replace the input file $file" }
+    }
+    std.sys.Fs.write_atomic(target, std.bytes.of_str(text)) ?? fail CliError { message: "cannot write $file" }
 }
 
 priv fn emit(text: str) -> () needs { std.sys.Stdio } fails { CliError } {

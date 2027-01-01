@@ -1,0 +1,6 @@
+REGRESSION src/main.blood:15 sample.untested 19.50 -> 20.00
+REGRESSION src/main.blood:48 sample.added none -> 12.00
+CHANGED src/main.blood:44 sample.main 3.00 -> 2.00
+NEW src/main.blood:3 sample.identity none -> 1.00
+REMOVED src/main.blood sample.gone
+FAIL 2 regressions

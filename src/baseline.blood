@@ -1,0 +1,51 @@
+namespace crap4blood
+
+@derive(Show)
+pub struct BaselineError {
+    reason: str
+}
+
+@derive(std.Json)
+priv struct BaselineReport {
+    threshold: f64
+    passed: bool
+    functions: Vec<Scored>
+}
+
+priv fn invalid_field(r: Scored) -> Option<str> {
+    let checks: Vec<(str, bool)> = [
+        ("name", !r.name.is_empty()),
+        ("file", !r.file.is_empty()),
+        ("end", r.end >= r.start),
+        ("coverage", r.coverage >= 0.0 && r.coverage <= 1.0),
+        ("crap", r.crap >= 0.0),
+    ]
+    [c.0.clone() for c in checks if !c.1].get_cloned(0)
+}
+
+pub fn duplicate_function(rows: Vec<Scored>) -> Option<str> {
+    let sorted = [(r.file.clone(), r.name.clone()) for r in rows].sorted_by_key { k => k.clone() }
+    ["${sorted[i].1} in ${sorted[i].0}" for i in 1..sorted.len() if sorted[i] == sorted[i - 1]].get_cloned(0)
+}
+
+priv fn check_functions(rows: Vec<Scored>) -> () fails { BaselineError } {
+    for r in rows {
+        if invalid_field(r) is .Some(field) { fail BaselineError { reason: "the field $field of the function ${r.name} in ${r.file} is not valid" } }
+    }
+    if duplicate_function(rows) is .Some(found) { fail BaselineError { reason: "it has the function $found more than once" } }
+}
+
+priv fn decode_json<T: std.Json>(text: str) -> T fails { BaselineError } {
+    try { std.json.decode<T>(text)? } catch { e => fail BaselineError { reason: e.format() } }
+}
+
+pub fn parse_baseline(text: str) -> Vec<Scored> fails { BaselineError } {
+    let body = without_bom(text)
+    if decode_json<std.json.Value>(body)?.get_view("baseline").is_some() {
+        fail BaselineError { reason: "it is the output of --baseline. Use --write-baseline FILE to make a baseline" }
+    }
+    let report = decode_json<BaselineReport>(body)?
+    if report.threshold <= 0.0 { fail BaselineError { reason: "the field threshold is not valid" } }
+    check_functions(report.functions)?
+    report.functions
+}

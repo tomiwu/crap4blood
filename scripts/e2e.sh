@@ -8,6 +8,10 @@ fixtures=tests/fixtures
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
+# --write-baseline and --baseline. This script uses its own directories, so it runs at the same time as the other cases.
+python3 -I scripts/e2e_baseline.py "$bin" >"$tmp/baseline.log" 2>&1 &
+baseline=$!
+
 # expect_exit CODE NAME COMMAND...: run the command, compare the exit code.
 expect_exit() {
   local want="$1" name="$2"
@@ -252,4 +256,6 @@ expect_exit 0 "--help" "$bin" --help
 python3 -I scripts/e2e_pwd.py "$bin"
 # Symbolic links to the project in the project argument, the current directory and the LCOV paths.
 python3 -I scripts/e2e_symlink.py "$bin"
+wait "$baseline" || { cat "$tmp/baseline.log" >&2; exit 1; }
+cat "$tmp/baseline.log"
 echo "e2e: all checks passed"

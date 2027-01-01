@@ -32,6 +32,6 @@ test "a file name and a function name stay in their Markdown cells" {
 
 test "the Markdown summary is a list and the result" {
     let rows: Vec<Scored> = [row("src/a_b.blood", 5, "p.my_g", 3, 0.0), row("a", 1, "p.f", 1, 1.0)]
-    assert render_markdown_summary(rows, 6.0) == "- functions: 2\n- passed: 1\n- failed: 1\n- average CRAP: 6.50\n- worst: src/a\\_b.blood:5 p.my\\_g CRAP 12.00\n\nFAIL 1/2 functions have CRAP >= 6.00\n"
-    assert render_markdown_summary(rows, 12.5).ends_with("CRAP 12.00\n\nPASS 2 functions\n")
+    assert render(rows, 6.0, .Summary(.Markdown)) == "- functions: 2\n- passed: 1\n- failed: 1\n- average CRAP: 6.50\n- worst: src/a\\_b.blood:5 p.my\\_g CRAP 12.00\n\nFAIL 1/2 functions have CRAP >= 6.00\n"
+    assert render(rows, 12.5, .Summary(.Markdown)).ends_with("CRAP 12.00\n\nPASS 2 functions\n")
 }

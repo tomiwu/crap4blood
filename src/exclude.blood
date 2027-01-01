@@ -37,7 +37,6 @@ pub fn matches_path(file: str, glob: str) -> bool {
     matches(file.split("/"), glob.split("/"), { p => p == "**" }, { p, segment => matches_name(segment, p) })
 }
 
-pub fn without_excluded(defs: Vec<Def>, exclusions: Exclusions) -> Vec<Def> {
-    let Exclusions { globs, names } = exclusions
-    defs.filter { d => !globs.any { g => matches_path(d.file, g) } && !names.any { n => matches_name(d.name, n) } }
+pub fn is_excluded(file: str, name: str, exclusions: Exclusions) -> bool {
+    exclusions.globs.any { g => matches_path(file, g) } || exclusions.names.any { n => matches_name(name, n) }
 }

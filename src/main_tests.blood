@@ -22,7 +22,11 @@ fn hits_of(lines: str) -> Vec<Hit> {
 
 fn built(lines: str, threshold: f64, view: View) -> Report fails { CliError, OutlineError } {
     let sources: Vec<Source> = [Source { file: "src/a.blood", text: source_text() }]
-    build_report(parse_outline(outline_json())?, sources, hits_of(lines), .Posix, threshold, view)?
+    build_report(score(parse_outline(outline_json())?, sources, hits_of(lines), .Posix)?, threshold, view)
+}
+
+fn report(project: str, dir: str, outline: str, hits: Vec<Hit>, rules: PathRules, exclusions: Exclusions, threshold: f64, view: View) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    finish(build_report(project_rows(project, dir, outline_defs(outline, rules)?, hits, rules, exclusions)?, threshold, view))?
 }
 
 test "build_report renders the table and returns 0 when all functions pass" {
@@ -88,8 +92,8 @@ test "report writes nothing when GitHub has no annotation" {
     }
 }
 
-test "build_report rejects a function without a source" {
-    let r = try build_report(parse_outline(outline_json())?, [], hits_of(""), .Posix, 6.0, .Full(.Table, Display {}))
+test "score rejects a function without a source" {
+    let r = try score(parse_outline(outline_json())?, [], hits_of(""), .Posix)
     assert r is .Err(e) && e.message.contains("NoSource")
 }
 
@@ -270,10 +274,10 @@ test "dispatch without --lcov fails when bloodwork writes no LCOV file and remov
 }
 
 // `bloodwork_command` puts the LCOV path at `args[3]`.
-layer FakeBloodwork(code: u8): std.sys.Process needs { std.sys.Fs } {
+layer FakeBloodwork(code: u8, outline: str): std.sys.Process needs { std.sys.Fs } {
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
         if cmd.program != "bloodwork" {
-            return std.sys.Output { status: .Code { code: 0 }, stdout: "", stderr: "" }
+            return std.sys.Output { status: .Code { code: 0 }, stdout: outline.clone(), stderr: "" }
         }
         std.sys.write_text(cmd.args[3], "SF:src/a.blood\nDA:3,1\nDA:4,1\nDA:5,1\nDA:7,1\nDA:8,1\nDA:9,1\nend_of_record\n")?
         std.sys.Output { status: .Code { code: code }, stdout: "bw out\n", stderr: "bw err\n" }
@@ -301,7 +305,7 @@ layer FakeBloodwork(code: u8): std.sys.Process needs { std.sys.Fs } {
 }
 
 test "dispatch without --lcov measures the coverage, keeps stdout for the report and removes the directory" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(0) } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(0, "") } {
         setup_project()?
         std.sys.Fs.make_dir_all("/tmp")?
         let r = try dispatch(["/p"])
@@ -313,7 +317,7 @@ test "dispatch without --lcov measures the coverage, keeps stdout for the report
 }
 
 test "dispatch without --lcov reports bloodwork failures, shows its output and removes the directory" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(2) } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(2, "") } {
         setup_project()?
         std.sys.Fs.make_dir_all("/tmp")?
         let r = try dispatch(["/p"])
@@ -324,7 +328,7 @@ test "dispatch without --lcov reports bloodwork failures, shows its output and r
 }
 
 test "dispatch without --lcov fails when the private directory exists and leaves it alone" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(0) } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(0, "") } {
         setup_project()?
         std.sys.Fs.make_dir_all("/tmp/crap4blood-4242")?
         let r = try dispatch(["/p"])
@@ -366,4 +370,92 @@ test "report does not match Windows coverage paths of another drive" {
         assert report("/p", "src", json, hits, .Windows, Exclusions {}, 6.0, .Full(.Json, Display {}))? == 0
         assert std.sys.Stdio.Capture.stdout_text()?.contains("\"coverage\":0.0")
     }
+}
+
+fn setup_uncovered() -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    setup_project()?
+    std.sys.Fs.make_dir_all("/tmp")?
+    std.sys.write_text("/c.info", "SF:src/a.blood\nDA:3,1\nend_of_record\n")?
+}
+
+fn message_from(items: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    let r = try dispatch(items)
+    if r is .Err(e) { e.message.clone() } else { "" }
+}
+
+test "a baseline has the bytes of the JSON report and the same state passes" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(0, outline_json()) } {
+        setup_uncovered()?
+        assert dispatch(["/p", "--lcov", "/c.info", "--write-baseline", "/b.json"])? == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert dispatch(["/p", "--lcov", "/c.info", "--json"])? == 1
+        assert std.sys.Fs.read_text("/b.json")? == std.sys.Stdio.Capture.stdout_text()?
+        assert dispatch(["/p", "--lcov", "/c.info", "--baseline", "/b.json"])? == 0
+        assert std.sys.Stdio.Capture.stdout_text()?.ends_with("}\nPASS 0 regressions\n")
+    }
+}
+
+test "a higher score than in the baseline returns 1, also when the display hides it" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(0, outline_json()) } {
+        setup_uncovered()?
+        assert dispatch(["/p", "--write-baseline", "/b.json"])? == 0
+        assert dispatch(["/p", "--lcov", "/c.info", "--baseline", "/b.json"])? == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == "REGRESSION src/a.blood:7 p.g 4.00 -> 20.00\nFAIL 1 regressions\n"
+        std.sys.write_text("/uncovered.info", "SF:src/a.blood\nDA:3,0\nend_of_record\n")?
+        assert dispatch(["/p", "--lcov", "/uncovered.info", "--baseline", "/b.json", "--sort", "name", "--top", "1"])? == 1
+        assert std.sys.Stdio.Capture.stdout_text()?.ends_with("\nCHANGED src/a.blood:3 p.f 1.00 -> 2.00\nFAIL 1 regressions\n")
+        let views: Vec<Vec<str>> = [["--summary", "--json"], ["--format", "github"], ["--format", "sarif"]]
+        for view in views {
+            assert dispatch(joined(["/p", "--lcov", "/c.info", "--baseline", "/b.json"], view))? == 1
+        }
+    }
+}
+
+test "the exclusions remove baseline entries" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(0, outline_json()) } {
+        setup_uncovered()?
+        assert dispatch(["/p", "--lcov", "/c.info", "--write-baseline", "/b.json"])? == 0
+        assert dispatch(["/p", "--lcov", "/c.info", "--baseline", "/b.json", "--exclude-fn", "p.g"])? == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "PASS 0 regressions\n"
+    }
+}
+
+test "a bad baseline stops before bloodwork" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(0, outline_json()) } {
+        setup_uncovered()?
+        std.sys.write_text("/bad.json", "{")?
+        assert message_from(["/p", "--baseline", "/none.json"]) == "cannot read /none.json"
+        assert message_from(["/p", "--baseline", "/bad.json"]).starts_with("invalid baseline /bad.json: ")
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+    }
+}
+
+test "a failed analysis does not change the baseline" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(2, "") } {
+        setup_uncovered()?
+        std.sys.write_text("/b.json", "old")?
+        assert message_from(["/p", "--write-baseline", "/b.json"]) == "bloodwork failed with exit code 2"
+        assert std.sys.Fs.read_text("/b.json")? == "old"
+    }
+}
+
+test "a baseline does not replace an input file" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(0, outline_json()) } {
+        setup_uncovered()?
+        std.sys.Fs.symlink("/p", "/link")?
+        std.sys.Fs.symlink("/c.info", "/lcov_link")?
+        for file in ["/p/package.blood", "/p/src/../src/a.blood", "/link/src/a.blood", "/c.info", "/lcov_link"] {
+            let before = std.sys.Fs.read_text(file)?
+            assert message_from(["/p", "--lcov", "/c.info", "--exclude-fn", "p.f", "--write-baseline", file.clone()]) == "--write-baseline must not replace the input file $file"
+            assert std.sys.Fs.read_text(file)? == before
+        }
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+    }
+}
+
+test "the comparison rejects a function that the analysis has twice" {
+    let rows: Vec<Scored> = [row("a", 1, "p.f", 1, 1.0), row("a", 9, "p.f", 1, 1.0)]
+    let r = try build_comparison(rows, [], 6.0, .Summary(.Table))
+    assert r is .Err(e) && e.message == "the analysis has the function p.f in a more than once"
 }

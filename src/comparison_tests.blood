@@ -1,0 +1,104 @@
+namespace crap4blood
+
+fn scored(name: str, start: u64, crap: f64) -> Scored {
+    Scored { name: name.clone(), file: "src/a.blood", start, end: start + 1, cc: 1, coverage: 1.0, crap }
+}
+
+fn status(crap: f64, old: Option<f64>) -> Status {
+    let baseline: Vec<Scored> = match old { .Some(b) => [scored("p.f", 90, b)], .None => [] }
+    compare([scored("p.f", 1, crap)], baseline, 6.0).changes[0].status
+}
+
+test "each status follows from the two scores and the threshold" {
+    assert status(6.0, .None) == .Regression
+    assert status(5.99, .None) == .New
+    assert status(6.0, .Some(5.0)) == .Regression
+    assert status(20.0, .Some(20.0)) == .Unchanged
+    assert status(20.0, .Some(20.5)) == .Changed
+    assert status(5.0, .Some(20.0)) == .Changed
+    assert status(5.9, .Some(2.0)) == .Changed
+    assert status(2.0, .Some(2.0)) == .Unchanged
+}
+
+test "the smallest increase is a regression" {
+    assert status(20.000000000000004, .Some(20.0)) == .Regression
+    assert status(20.0, .Some(20.000000000000004)) == .Changed
+    assert status(5.999999999999999, .Some(5.0)) == .Changed
+}
+
+test "a renamed or moved function is removed and new" {
+    let old: Vec<Scored> = [scored("p.z", 1, 20.0), scored("p.b", 5, 2.0), Scored { file: "src/0.blood", ..scored("p.x", 1, 3.0) }]
+    let c = compare([scored("p.y", 1, 20.0), scored("p.x", 5, 3.0), scored("p.b", 50, 2.0)], old, 6.0)
+    assert [x.status for x in c.changes] == [Status.Regression, Status.New, Status.Unchanged]
+    assert ["${r.file} ${r.name}" for r in c.removed] == ["src/0.blood p.x", "src/a.blood p.z"]
+    assert regressions(c) == 1
+}
+
+fn mixed() -> Comparison {
+    let rows: Vec<Scored> = [scored("p.r", 40, 20.0), scored("p.w", 10, 9.0), scored("p.n", 30, 3.0), scored("p.c", 20, 2.0), scored("p.s", 1, 1.0)]
+    let old: Vec<Scored> = [scored("p.r", 1, 8.0), scored("p.c", 1, 4.5), scored("p.s", 9, 1.0), scored("p.gone", 9, 2.0)]
+    compare(rows, old, 6.0)
+}
+
+fn full(format: Format, display: Display) -> str {
+    render_comparison(mixed(), 6.0, .Full(format, display))
+}
+
+test "the table shows each change, the removed functions and the result" {
+    assert full(.Table, Display {}) == "REGRESSION src/a.blood:40 p.r 8.00 -> 20.00\nREGRESSION src/a.blood:10 p.w none -> 9.00\nNEW src/a.blood:30 p.n none -> 3.00\nCHANGED src/a.blood:20 p.c 4.50 -> 2.00\nREMOVED src/a.blood p.gone\nFAIL 2 regressions\n"
+    let same: Vec<Scored> = [scored("p.f", 1, 20.0)]
+    assert render_comparison(compare(same, same, 6.0), 6.0, .Full(.Table, Display {})) == "PASS 0 regressions\n"
+}
+
+test "the display options keep the removed functions and the result" {
+    assert full(.Table, Display { filter: .Failed, top: .Some(1) }) == "REGRESSION src/a.blood:40 p.r 8.00 -> 20.00\nREMOVED src/a.blood p.gone\nFAIL 2 regressions\n"
+    assert full(.Table, Display { filter: .Failed }).lines().len() == 4
+    assert full(.Table, Display { top: .Some(3) }).lines().len() == 5
+    assert full(.Table, Display { top: .Some(std.u64.MAX) }) == full(.Table, Display {})
+}
+
+test "the Markdown table has the same entries" {
+    assert full(.Markdown, Display {}) == "| FILE | LINE | FUNCTION | BASELINE | CRAP | STATUS |\n|---|---:|---|---:|---:|---|\n| src/a.blood | 40 | p.r | 8.00 | 20.00 | REGRESSION |\n| src/a.blood | 10 | p.w | none | 9.00 | REGRESSION |\n| src/a.blood | 30 | p.n | none | 3.00 | NEW |\n| src/a.blood | 20 | p.c | 4.50 | 2.00 | CHANGED |\n| src/a.blood |  | p.gone | 2.00 |  | REMOVED |\n\nFAIL 2 regressions\n"
+    let c = compare([scored("p.a_b", 1, 1.0)], [scored("p.c|d", 1, 1.0)], 6.0)
+    let text = render_comparison(c, 6.0, .Full(.Markdown, Display {}))
+    assert text.contains("| p.a\\_b |") && text.contains("| p.c\\|d |")
+}
+
+test "JSON has the displayed changes and the counts of all functions" {
+    let text = full(.Json, Display { top: .Some(1) })
+    assert text == "{\"threshold\":6.0,\"passed\":false,\"functions\":[{\"name\":\"p.r\",\"file\":\"src/a.blood\",\"start\":40,\"end\":41,\"cc\":1,\"coverage\":1.0,\"crap\":20.0}],\"baseline\":{\"regressions\":2,\"new\":1,\"changed\":1,\"unchanged\":1,\"changes\":[{\"name\":\"p.r\",\"file\":\"src/a.blood\",\"status\":\"regression\",\"baseline_crap\":8.0}],\"removed\":[{\"name\":\"p.gone\",\"file\":\"src/a.blood\",\"crap\":2.0}]}}\n"
+    let all = full(.Json, Display {})
+    assert all.contains("{\"name\":\"p.n\",\"file\":\"src/a.blood\",\"status\":\"new\",\"baseline_crap\":null}")
+    assert all.contains("\"status\":\"changed\",\"baseline_crap\":4.5}") && !all.contains("p.s")
+    let passed = render_comparison(compare([scored("p.f", 1, 1.0)], [], 6.0), 6.0, .Full(.Json, Display { filter: .Failed }))
+    assert passed.starts_with("{\"threshold\":6.0,\"passed\":true,\"functions\":[],\"baseline\":{\"regressions\":0,\"new\":1,")
+}
+
+test "GitHub and SARIF have only the displayed regressions" {
+    let old: Vec<Scored> = [scored("p.r", 40, 20.0), scored("p.w", 10, 9.0)]
+    for format in [Format.Github, Format.Sarif] {
+        assert full(format, Display {}) == render(old, 6.0, .Full(format, Display {}))
+        assert full(format, Display { top: .Some(1) }) == render(old, 6.0, .Full(format, Display { top: .Some(1) }))
+    }
+    let same = compare(old, old, 6.0)
+    assert render_comparison(same, 6.0, .Full(.Github, Display {})) == ""
+    assert render_comparison(same, 6.0, .Full(.Sarif, Display {})).contains("\"results\":[]")
+}
+
+test "the order of GitHub and SARIF is the selected order" {
+    let c = compare(sort_rows([x.row.clone() for x in mixed().changes], .File), [], 6.0)
+    let lines = render_comparison(c, 6.0, .Full(.Github, Display { sort: .File })).lines()
+    assert lines.len() == 2 && lines[0].contains("p.w") && lines[1].contains("p.r")
+}
+
+test "the summary counts regressions and removed functions" {
+    let text = "functions: 5\npassed: 3\nfailed: 2\naverage CRAP: 7.00\nworst: src/a.blood:40 p.r CRAP 20.00\nremoved: 1\n"
+    assert render_comparison(mixed(), 6.0, .Summary(.Table)) == "${text}FAIL 2 regressions\n"
+    assert render_comparison(mixed(), 6.0, .Summary(.Markdown)) == "- ${text.trim().replace("\n", "\n- ")}\n\nFAIL 2 regressions\n"
+    let json = render_comparison(mixed(), 6.0, .Summary(.Json))
+    assert json.starts_with("{\"threshold\":6.0,\"passed\":false,\"summary\":{\"functions\":5,\"passed\":3,\"failed\":2,\"average_crap\":7.0,")
+    assert json.ends_with("\"crap\":20.0},\"removed\":1}}\n")
+    let same: Vec<Scored> = [scored("p.f", 1, 20.0)]
+    let passed = render_comparison(compare(same, same, 6.0), 6.0, .Summary(.Json))
+    assert passed.contains("\"passed\":true,\"summary\":{\"functions\":1,\"passed\":1,\"failed\":0,") && passed.ends_with("\"removed\":0}}\n")
+}

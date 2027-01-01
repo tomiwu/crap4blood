@@ -171,12 +171,12 @@ test "the JSON report has the same pass result as the table summary" {
 
 test "the summary of one function" {
     let rows: Vec<Scored> = [row("src/a.blood", 3, "p.f", 2, 1.0)]
-    assert render_summary(rows, 6.0) == "functions: 1\npassed: 1\nfailed: 0\naverage CRAP: 2.00\nworst: src/a.blood:3 p.f CRAP 2.00\nPASS 1 functions\n"
+    assert render(rows, 6.0, .Summary(.Table)) == "functions: 1\npassed: 1\nfailed: 0\naverage CRAP: 2.00\nworst: src/a.blood:3 p.f CRAP 2.00\nPASS 1 functions\n"
 }
 
 test "the summary of several functions counts a score equal to the threshold as failed" {
     let rows: Vec<Scored> = [row("a", 1, "p.f", 1, 1.0), row("a", 5, "p.g", 3, 0.0), row("a", 9, "p.h", 6, 1.0)]
-    assert render_summary(rows, 6.0) == "functions: 3\npassed: 1\nfailed: 2\naverage CRAP: 6.33\nworst: a:5 p.g CRAP 12.00\nFAIL 2/3 functions have CRAP >= 6.00\n"
+    assert render(rows, 6.0, .Summary(.Table)) == "functions: 3\npassed: 1\nfailed: 2\naverage CRAP: 6.33\nworst: a:5 p.g CRAP 12.00\nFAIL 2/3 functions have CRAP >= 6.00\n"
 }
 
 test "the worst function of a tie is the first by file, start and name" {
@@ -186,13 +186,13 @@ test "the worst function of a tie is the first by file, start and name" {
 
 test "the JSON summary has exact numbers and no list of functions" {
     let rows: Vec<Scored> = [row("a", 1, "p.f", 1, 1.0), row("a", 5, "p.g", 3, 0.5)]
-    assert render_json_summary(rows, 6.0) == "{\"threshold\":6.0,\"passed\":true,\"summary\":{\"functions\":2,\"passed\":2,\"failed\":0,\"average_crap\":2.5625,\"worst\":{\"name\":\"p.g\",\"file\":\"a\",\"start\":5,\"end\":6,\"cc\":3,\"coverage\":0.5,\"crap\":4.125}}}\n"
-    assert render_json_summary(rows, 4.125).starts_with("{\"threshold\":4.125,\"passed\":false,\"summary\":{\"functions\":2,\"passed\":1,\"failed\":1,")
+    assert render(rows, 6.0, .Summary(.Json)) == "{\"threshold\":6.0,\"passed\":true,\"summary\":{\"functions\":2,\"passed\":2,\"failed\":0,\"average_crap\":2.5625,\"worst\":{\"name\":\"p.g\",\"file\":\"a\",\"start\":5,\"end\":6,\"cc\":3,\"coverage\":0.5,\"crap\":4.125}}}\n"
+    assert render(rows, 4.125, .Summary(.Json)).starts_with("{\"threshold\":4.125,\"passed\":false,\"summary\":{\"functions\":2,\"passed\":1,\"failed\":1,")
 }
 
 test "the JSON summary escapes the worst function" {
     let rows: Vec<Scored> = [row("src/a\"b\\c.blood", 1, "p.q\"uote\nline\ttab", 1, 1.0)]
-    let text = render_json_summary(rows, 6.0)
+    let text = render(rows, 6.0, .Summary(.Json))
     assert text.contains("\"worst\":{\"name\":\"p.q\\\"uote\\nline\\ttab\",\"file\":\"src/a\\\"b\\\\c.blood\"")
     assert text.lines().len() == 1
 }
@@ -205,9 +205,6 @@ test "render selects the view and the format" {
     assert render(rows, 6.0, .Full(.Markdown, display)) == render_markdown(rows, 6.0, display)
     assert render(rows, 6.0, .Full(.Github, display)) == render_github(rows, 6.0, display)
     assert render(rows, 6.0, .Full(.Sarif, display)) == render_sarif(rows, 6.0, display)
-    assert render(rows, 6.0, .Summary(.Table)) == render_summary(rows, 6.0)
-    assert render(rows, 6.0, .Summary(.Json)) == render_json_summary(rows, 6.0)
-    assert render(rows, 6.0, .Summary(.Markdown)) == render_markdown_summary(rows, 6.0)
 }
 
 test "the displayed failures are the failing functions that the limit keeps" {

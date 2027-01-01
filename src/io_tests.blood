@@ -146,3 +146,25 @@ test "path_exists reports a path that it cannot check" {
         assert r is .Err(e) && e.message == "cannot check /cycle_a/x"
     }
 }
+
+test "write_baseline replaces a file and follows a symbolic link" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/b.json", "old")?
+        std.sys.Fs.symlink("/b.json", "/link")?
+        write_baseline("/link", "new", ["/none"])?
+        assert std.sys.Fs.read_text("/b.json")? == "new"
+        assert std.sys.Fs.read_link("/link")? == "/b.json"
+    }
+}
+
+test "write_baseline does not create a directory and reports a path that it cannot resolve" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.symlink("/cycle_b", "/cycle_a")?
+        std.sys.Fs.symlink("/cycle_a", "/cycle_b")?
+        let missing = try write_baseline("/none/b.json", "x", [])
+        assert missing is .Err(e) && e.message == "cannot write /none/b.json"
+        assert !std.sys.Fs.exists("/none")?
+        let cycle = try write_baseline("/cycle_a", "x", [])
+        assert cycle is .Err(e) && e.message == "cannot resolve /cycle_a"
+    }
+}
