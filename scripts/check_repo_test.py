@@ -10,6 +10,7 @@ from check_repo import (
     check_production_comments, check_readme, check_required_checks, check_self_crap, check_text, check_version_pins,
     job_text, scan_blood, check_test_wiring, check_dependency_automation, check_readme_dependencies, check_update_script, yaml_keys,
     DEPENDABOT, UPDATE_BLOOD, AUTO_MERGE, PROTECT_PATH, SETUP_ACTION, UPDATE_SCRIPT, RELEASE,
+    ACTION_TEST, EXPECTED_BREACH,
 )
 
 CI = ".github/workflows/ci.yml"
@@ -201,6 +202,24 @@ class CheckRepoTest(unittest.TestCase):
             with self.subTest(new=new):
                 self.assertIn(old, release)
                 self.assertTrue(check_text(RELEASE, release.replace(old, new, 1)))
+
+    def test_only_the_expected_breach_of_the_action_can_fail(self):
+        text = (ROOT / ACTION_TEST).read_text(encoding="utf-8")
+        self.assertEqual(check_text(ACTION_TEST, text), [])
+        self.assertIn(f"{CI}: continue-on-error is not allowed", check_text(CI, text))
+        optional = "        continue-on-error: true\n"
+        for old, new in [
+            ("        id: breach\n", "        id: other\n"),
+            (EXPECTED_BREACH, EXPECTED_BREACH * 2),
+            ("        id: pass\n", f"        id: pass\n{optional}"),
+            ("    steps:\n", "    continue-on-error: true\n    steps:\n"),
+            (EXPECTED_BREACH, EXPECTED_BREACH.replace("uses: ./", "run: exit 1")),
+            ("steps.breach.outcome", "steps.breach.conclusion"),
+            ("  pull_request:\n", "  pull_request_target:\n"),
+        ]:
+            with self.subTest(new=new):
+                self.assertIn(old, text)
+                self.assertTrue(check_text(ACTION_TEST, text.replace(old, new, 1)))
 
     def test_ci_cannot_use_the_exception_for_the_macos_release_job(self):
         macos = job_text((ROOT / RELEASE).read_text(encoding="utf-8"), "build-macos")

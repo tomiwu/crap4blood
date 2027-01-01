@@ -59,6 +59,8 @@ jobs:
         run: python3 scripts/require_clang_test.py
       - name: Test the release helper
         run: python3 scripts/release_test.py
+      - name: Test the Action
+        run: python3 scripts/action_test.py
       - name: Install bloodwork
         run: |
           bash scripts/install-bloodwork.sh "$RUNNER_TEMP/bin"
