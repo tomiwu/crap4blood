@@ -33,7 +33,9 @@
 //     stronger set gemini-4-neon-medium, gpt-6.1-sol-medium, claude-sonnet-5-5-high,
 //     claude-opus-5-5-medium. CURSOR_MODELS (comma list) overrides the chain. The reviewer uses a
 //     different allowed model (CURSOR_REVIEW_MODEL, default gpt-6-luna-medium; Hydrogen when the
-//     author is Luna). Never Composer 2.5 or Grok 4.7. No -fast model. AGENT_PRIMARY=cursor (not the
+//     author is Luna). Never Composer 2.5 or Grok 4.7, except for the Cursor reviewer below. No -fast model.
+//     Owner rule 2027-01-01: REVIEW_AGENT=cursor always uses REVIEW_CURSOR_MODELS for the reviewer.
+//     Only that reviewer can use grok-* models. REVIEW_AGENT=claude keeps the review behavior above. AGENT_PRIMARY=cursor (not the
 //     normal mode) makes the Cursor chain the only agent. The key must be a CURSOR_API_KEY line in
 //     .sandcastle/.env (gitignored). CURSOR_FALLBACK=0 turns the CLI off.
 //     The host checks run after each phase of the Cursor CLI.
@@ -51,13 +53,20 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "n
 import { join } from "node:path";
 import {
   agentBeforePhase,
+  availableCursorModels,
+  cached,
   CLAUDE_LIMIT,
+  cursorReviewCandidates,
   effortFor,
   isClaudeLabel,
+  isDisallowedCursorModel,
   limitWait,
   modelOfLabel,
   nextAgentAfterStall,
+  parseCursorModels,
   phaseOfName,
+  reviewAgent,
+  runReviewModels,
   sleepUntil,
   writeStatus,
 } from "./loop-policy.mts";
@@ -90,8 +99,6 @@ const CURSOR_DEFAULT_MODELS = [
   "claude-sonnet-5-5-high",
   "claude-opus-5-5-medium",
 ];
-const isDisallowedCursorModel = (m: string) =>
-  /composer|^grok-|cursor-grok|-fast$/.test(m);
 const CURSOR_MODELS = (
   process.env.CURSOR_MODELS ??
   process.env.CURSOR_MODEL ??
@@ -147,6 +154,52 @@ function cursorKeyReady(): boolean {
   return value.length > 0 || Boolean(process.env.CURSOR_API_KEY);
 }
 const CURSOR_READY = cursorKeyReady();
+
+const REVIEW_AGENT = reviewAgent();
+
+function loadReviewModels(): string[] {
+  const candidates = cursorReviewCandidates();
+  let key = "";
+  try {
+    const line = readFileSync(".sandcastle/.env", "utf8")
+      .split("\n")
+      .find((l) => /^\s*CURSOR_API_KEY\s*=/.test(l));
+    // Sandcastle passes the key to the sandbox only when .sandcastle/.env has the key.
+    if (line)
+      key =
+        line.replace(/^[^=]*=/, "").trim().replace(/^(["'])(.*)\1$/, "$2") ||
+        process.env.CURSOR_API_KEY ||
+        "";
+  } catch {
+    key = "";
+  }
+  if (!key)
+    throw new Error(
+      "REVIEW_AGENT=cursor needs CURSOR_API_KEY in .sandcastle/.env. Add the key and start the loop again.",
+    );
+  // main.mts runs on the host. Read the model list one time per loop run.
+  const result = spawnSync("agent", ["--list-models"], {
+    encoding: "utf8",
+    env: { ...process.env, CURSOR_API_KEY: key, NO_COLOR: "1" },
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 60_000,
+    maxBuffer: 8 * 1024 * 1024,
+  });
+  if (result.error || result.status !== 0)
+    throw new Error(
+      `Cannot read the Cursor model list with agent --list-models on the host (exit ${result.status ?? "none"}${result.error ? ": " + result.error.message : ""}).`,
+    );
+  const available = parseCursorModels(result.stdout);
+  if (!available.size)
+    throw new Error("Cannot read any model id from the output of agent --list-models on the host.");
+  const { models, skipped } = availableCursorModels(candidates, available);
+  for (const id of skipped)
+    console.log(`Review model ${id} is not in agent --list-models. Skip it.`);
+  console.log(`Reviewer chain: ${models.map((id) => "Cursor CLI (" + id + ")").join(" -> ")}`);
+  return models;
+}
+
+const REVIEW_CURSOR_MODELS = REVIEW_AGENT === "cursor" ? cached(loadReviewModels)() : [];
 // AGENT_PRIMARY=cursor (owner rule, 2026-12-06): the Cursor CLI is the only agent.
 // Claude stays out (subscription limit). The reviewer uses CURSOR_REVIEW_MODEL.
 const CURSOR_ONLY = process.env.AGENT_PRIMARY === "cursor" && CURSOR_READY;
@@ -165,12 +218,17 @@ const LABELS = CURSOR_ONLY
       ...MODELS.map((m) => `Claude Code (${m})`),
       ...(CURSOR_READY ? CURSOR_LABELS : []),
     ];
-console.log(
+const agentChainMessage =
   CURSOR_ONLY
     ? `Agent chain: Cursor CLI only: ${LABELS.join(" -> ")}. Review: ${CURSOR_REVIEW_DEFAULT} (or ${cursorReviewModel(CURSOR_REVIEW_DEFAULT)} when the author is ${CURSOR_REVIEW_DEFAULT}).`
     : CURSOR_READY
       ? `Agent chain: ${LABELS.join(" -> ")}. A Claude limit changes to the Cursor CLI until the reset. Cursor review: ${CURSOR_REVIEW_DEFAULT} (or ${cursorReviewModel(CURSOR_REVIEW_DEFAULT)} when the author is ${CURSOR_REVIEW_DEFAULT}).`
-      : `Agent chain: ${LABELS.join(" -> ")}. Cursor CLI fallback is off (no CURSOR_API_KEY in .sandcastle/.env, or CURSOR_FALLBACK=0).`,
+      : `Agent chain: ${LABELS.join(" -> ")}. Cursor CLI fallback is off (no CURSOR_API_KEY in .sandcastle/.env, or CURSOR_FALLBACK=0).`
+;
+console.log(
+  REVIEW_AGENT === "cursor"
+    ? "Agent chain: " + LABELS.join(" -> ") + ". Review: Cursor CLI (" + REVIEW_CURSOR_MODELS[0] + ")."
+    : agentChainMessage,
 );
 let agentIndex = 0;
 // Wall-clock time (ms) when the Claude limit resets. Undefined: Claude has no known limit.
@@ -232,8 +290,8 @@ function saveStatus(
   note: string,
   startedAt: string,
   lastOutputAt: string | null,
+  label = LABELS[agentIndex],
 ): void {
-  const label = LABELS[agentIndex];
   writeStatus(STATUS_FILE, {
     phase,
     model: modelOfLabel(label),
@@ -293,6 +351,84 @@ function prepareContext(worktreePath: string, issueNumber: string, phase: string
   }
 }
 
+const MODEL_NOT_AVAILABLE =
+  /not included in your (?:weekly )?usage|ActionRequiredError|model not found|invalid model|unknown model/i;
+
+// Dedicated Cursor review (owner rule 2027-01-01). A review failure does not change the
+// implementer chain and does not set the Claude limit time.
+async function runCursorReview(
+  sandbox: sandcastle.Sandbox,
+  runOptions: RunOptions,
+  baseSha: string,
+) {
+  for (;;) {
+    const result = await runReviewModels<Awaited<ReturnType<sandcastle.Sandbox["run"]>>>(
+      REVIEW_CURSOR_MODELS,
+      async (model) => {
+        const agentName = "Cursor CLI (" + model + ")";
+        const startedAt = new Date().toISOString();
+        console.log("Phase reviewer: agent " + agentName + ".");
+        saveStatus("reviewer", agentName, startedAt, null, agentName);
+        const beat = setInterval(() => {
+          const f = newestLog("reviewer");
+          try {
+            if (f)
+              saveStatus(
+                "reviewer",
+                agentName,
+                startedAt,
+                new Date(statSync(f).mtimeMs).toISOString(),
+                agentName,
+              );
+          } catch {
+            /* next beat */
+          }
+        }, 30_000);
+        const logStart = logMark("reviewer");
+        try {
+          const value = await sandbox.run({
+            idleTimeoutSeconds: 1800,
+            ...runOptions,
+            agent: sandcastle.cursor(model, {
+              env: { LOOP_STOP_GATE: "1", LOOP_PHASE: "reviewer", LOOP_BASE_SHA: baseSha },
+            }),
+          });
+          const runLog = logTailSince("reviewer", logStart);
+          if (value.commits.length || !(STALL.test(runLog) || MODEL_NOT_AVAILABLE.test(runLog)))
+            return { ok: true as const, value };
+          return { ok: false as const, failure: "stall text in the agent log: " + runLog.slice(-300) };
+        } catch (error) {
+          if (CONTAINER_BROKEN.test(String(error))) throw error;
+          return {
+            ok: false as const,
+            failure: String(error) + " " + logTailSince("reviewer", logStart).slice(-600),
+          };
+        } finally {
+          clearInterval(beat);
+        }
+      },
+      (model, failure, next) => {
+        console.log("Cursor CLI (" + model + ") failed or stalled in reviewer: " + failure.slice(0, 300));
+        if (next) console.log("Run the review again with Cursor CLI (" + next + ").");
+      },
+    );
+    if (result.ok) return result.value;
+    if (pauses >= MAX_PAUSES)
+      throw new Error(
+        "All Cursor review models failed " + (MAX_PAUSES + 1) + " times. Last error: " + result.failure.slice(0, 300),
+      );
+    pauses++;
+    const until = Date.now() + PAUSE_MINUTES * 60_000;
+    console.log(
+      "All Cursor review models failed. Pause until " +
+        new Date(until).toISOString() +
+        " (pause " + pauses + "/" + MAX_PAUSES + ").",
+    );
+    saveStatus("pause", "All Cursor review models failed", new Date().toISOString(), null, "Cursor CLI (" + REVIEW_CURSOR_MODELS[0] + ")");
+    await sleepUntil(until);
+  }
+}
+
 // Run one agent phase. A stall changes to the next model; a Claude limit skips the other Claude
 // models and pauses until the parsed reset time on the wall clock, then retries.
 async function runPhase(
@@ -313,6 +449,8 @@ async function runPhase(
     prepareContext(sandbox.worktreePath, phaseArgs.ISSUE, name, phaseArgs.BRANCH ?? sandbox.branch);
   }
   const baseSha = (await sandbox.exec("git rev-parse HEAD")).stdout.trim();
+  if (name === "reviewer" && REVIEW_AGENT === "cursor")
+    return runCursorReview(sandbox, runOptions, baseSha);
   for (;;) {
     const back = agentBeforePhase(LABELS, agentIndex, claudeResetAtMs, Date.now());
     if (back !== agentIndex) {
@@ -1167,7 +1305,14 @@ async function giveUp(issueNumber: number, text: string, pr?: string) {
 
 async function mainLoop(): Promise<void> {
   console.log(CURSOR_ONLY ? `Agent: Cursor CLI (${CURSOR_MODEL})` : `Agent: Claude Code (${CLAUDE_MODEL})`);
-  console.log(`Review model: ${CURSOR_ONLY ? `Cursor CLI (${cursorReviewModel(CURSOR_MODEL)})` : REVIEW_MODEL}`);
+  console.log(
+    "Review model: " +
+      (REVIEW_AGENT === "cursor"
+        ? "Cursor CLI (" + REVIEW_CURSOR_MODELS[0] + ")"
+        : CURSOR_ONLY
+          ? "Cursor CLI (" + cursorReviewModel(CURSOR_MODEL) + ")"
+          : REVIEW_MODEL),
+  );
   console.log(`Base branch: ${BASE_BRANCH}`);
   console.log(
     AUTO_MERGE

@@ -182,6 +182,154 @@ check(
     typeof s.updatedAt === "string",
 );
 
+{
+  const {
+    availableCursorModels,
+    cached,
+    cursorReviewCandidates,
+    isDisallowedCursorModel,
+    parseCursorModels,
+    reviewAgent,
+    runReviewModels,
+  } = await import("./loop-policy.mts");
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const throws = (fn: () => unknown) => {
+    try {
+      fn();
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  const esc = String.fromCharCode(27);
+  const lines = [
+    "Available models",
+    "",
+    "auto - Auto (default)",
+    "grok-4.7-high - Grok 4.7 High",
+    esc + "[32mgpt-6-luna-medium - GPT-6 Luna Medium" + esc + "[0m",
+    "",
+    "Tip: use --model grok-5-high to switch.",
+  ];
+  const listed = parseCursorModels(lines.join(String.fromCharCode(13, 10)));
+  check(
+    "review models: parse only model id lines",
+    same([...listed], ["auto", "grok-4.7-high", "gpt-6-luna-medium"]),
+    JSON.stringify([...listed]),
+  );
+  check("review agent: default claude", reviewAgent({}) === "claude");
+  check("review agent: cursor", reviewAgent({ REVIEW_AGENT: "cursor" }) === "cursor");
+  check("review agent: unknown value fails", throws(() => reviewAgent({ REVIEW_AGENT: "other" })));
+
+  const candidates = cursorReviewCandidates({ REVIEW_AGENT: "cursor" });
+  check(
+    "review models: default order",
+    same(candidates, ["grok-5-high", "grok-4.7-high", "gpt-6-luna-medium"]),
+  );
+  const current = availableCursorModels(candidates, listed);
+  check(
+    "review models: skip unknown id",
+    same(current.models, ["grok-4.7-high", "gpt-6-luna-medium"]) &&
+      same(current.skipped, ["grok-5-high"]),
+  );
+  const future = availableCursorModels(
+    candidates,
+    parseCursorModels([...lines, "grok-5-high - Grok 5 High"].join(String.fromCharCode(10))),
+  );
+  check("review models: use Grok 5 when it appears", future.models[0] === "grok-5-high");
+  check(
+    "review models: custom list trims spaces and removes duplicates",
+    same(
+      cursorReviewCandidates({
+        REVIEW_AGENT: "cursor",
+        REVIEW_CURSOR_MODELS: " gpt-6-luna-medium, ,grok-4.7-high,gpt-6-luna-medium ",
+      }),
+      ["gpt-6-luna-medium", "grok-4.7-high"],
+    ),
+  );
+  check(
+    "review models: no available model fails",
+    throws(() => availableCursorModels(["grok-5-high"], listed)),
+  );
+  check(
+    "review models: Grok is not allowed outside Cursor review mode",
+    throws(() => cursorReviewCandidates({ REVIEW_AGENT: "claude", REVIEW_CURSOR_MODELS: "grok-4.7-high" })) &&
+      throws(() => cursorReviewCandidates({ REVIEW_CURSOR_MODELS: "grok-5-high" })),
+  );
+  check(
+    "review models: Grok remains prohibited for the implementer",
+    ["grok-5-high", "grok-4.7-high", "cursor-grok-4.6-high"].every(isDisallowedCursorModel),
+  );
+  for (const bad of ["composer-2.5", "grok-4.7-high-fast", "gpt-6-luna-medium-fast", "grok-5-fast-high", "grok-composer", "", " , "])
+    check(
+      "review models: reject " + JSON.stringify(bad),
+      throws(() => cursorReviewCandidates({ REVIEW_AGENT: "cursor", REVIEW_CURSOR_MODELS: bad })),
+    );
+
+  let loads = 0;
+  const load = cached(() => ++loads);
+  check("review models: cache per run", load() === 1 && load() === 1 && loads === 1);
+
+  const tried: string[] = [];
+  const fallback = await runReviewModels<string>(
+    ["grok-5-high", "grok-4.7-high", "gpt-6-luna-medium"],
+    async (model) => {
+      tried.push(model);
+      return model === "gpt-6-luna-medium"
+        ? { ok: true, value: "reviewed" }
+        : { ok: false, failure: "failed" };
+    },
+    () => {},
+  );
+  check(
+    "review fallback: failure moves through the list",
+    fallback.ok && fallback.value === "reviewed" &&
+      same(tried, ["grok-5-high", "grok-4.7-high", "gpt-6-luna-medium"]),
+  );
+  let successCalls = 0;
+  const success = await runReviewModels<string>(
+    current.models,
+    async (model) => {
+      successCalls++;
+      return { ok: true, value: model };
+    },
+    () => {},
+  );
+  check(
+    "review fallback: first available model succeeds",
+    success.ok && success.value === "grok-4.7-high" && successCalls === 1,
+  );
+  const exhausted = await runReviewModels<string>(
+    current.models,
+    async (model) => ({ ok: false, failure: "failed " + model }),
+    () => {},
+  );
+  check(
+    "review fallback: all failures return an error",
+    !exhausted.ok && exhausted.failure === "failed gpt-6-luna-medium",
+  );
+
+  const start = readFileSync(join(import.meta.dirname, "..", "scripts", "start-loop.sh"), "utf8");
+  check(
+    "start script: Cursor review defaults",
+    start.includes("export REVIEW_AGENT=") &&
+      start.includes("cursor}") &&
+      start.includes("grok-5-high,grok-4.7-high,gpt-6-luna-medium"),
+  );
+  const prompt = readFileSync(join(import.meta.dirname, "review-prompt.md"), "utf8");
+  check(
+    "review prompt: acceptance criteria and coding standards",
+    prompt.includes("**Acceptance criteria first.**") &&
+      prompt.includes("**Style.** Read " + String.fromCharCode(96) + "docs/CODING_STANDARDS.md" + String.fromCharCode(96)),
+  );
+  const main = readFileSync(join(import.meta.dirname, "main.mts"), "utf8");
+  check(
+    "main: implementer models remain restricted",
+    main.includes("CURSOR_MODELS.some(isDisallowedCursorModel)") &&
+      main.includes("isDisallowedCursorModel(CURSOR_REVIEW_DEFAULT)"),
+  );
+}
+
 const t0 = Date.now();
 await sleepUntil(t0 + 120, 20);
 check("sleepUntil: wall-clock deadline reached", Date.now() - t0 >= 120);
