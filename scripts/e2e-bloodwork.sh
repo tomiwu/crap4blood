@@ -64,6 +64,14 @@ snapshot tests/sample >"$tmp/after"
 diff -u "$tmp/before" "$tmp/after" || fail "the default project changed"
 no_leftovers "default project"
 
+# No PWD variable: a program that starts the binary directly does not need to set it.
+(cd tests/sample && expect_exit 1 "default project, no PWD, no --lcov" env -u PWD "$bin")
+diff -u "$fixtures/sample.expected" "$tmp/out" || fail "the table without PWD differs"
+grep -q 'bloodwork: 4 tests passed' "$tmp/err" || fail "no PWD: the bloodwork output is not on stderr"
+snapshot tests/sample >"$tmp/after"
+diff -u "$tmp/before" "$tmp/after" || fail "the project changed without PWD"
+no_leftovers "no PWD"
+
 # A failing test in the analyzed project gives exit code 2 and no report.
 copy="$tmp/failing"
 cp -r tests/sample "$copy"

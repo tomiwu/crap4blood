@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_repo import ROOT, check_e2e_wiring, check_fixtures, check_self_crap, check_text, job_text
+from check_repo import ROOT, check_e2e_wiring, check_env_sets, check_fixtures, check_self_crap, check_text, job_text
 
 CI = ".github/workflows/ci.yml"
 CI_TEXT = (ROOT / CI).read_text(encoding="utf-8")
@@ -18,6 +18,28 @@ class CheckRepoTest(unittest.TestCase):
         self.assertTrue(check_text("a.md", "person" + "@" + "mail.test"))
         self.assertTrue(check_text("src/score.blood", "namespace crap4blood\nstd.sys.Fs.read_text(p)"))
         self.assertTrue(check_text(CI, "continue-on-error: true"))
+
+    def test_production_code_must_not_read_pwd(self):
+        read = 'namespace crap4blood\nlet p = std.sys.Env.var("PWD")'
+        self.assertTrue(check_text("src/main.blood", read))
+        self.assertTrue(check_text("src/lcov.blood", 'namespace crap4blood\nlet n = "PWD"'))
+        self.assertEqual(check_text("src/main_tests.blood", read), [])
+        self.assertEqual(check_text("src/main.blood", "namespace crap4blood\n// no PWD here\n"), [])
+        self.assertEqual(check_text("README.md", read), [])
+
+    def test_e2e_python_must_not_set_path(self):
+        bad = 'env = {"PATH": "/usr/bin"}'
+        self.assertTrue(check_text("scripts/e2e_pwd.py", bad))
+        self.assertEqual(check_text("scripts/e2e_pwd.py", 'env = dict(os.environ)'), [])
+        self.assertEqual(check_text("scripts/other.py", bad), [])
+
+    def test_a_test_must_set_only_variables_that_src_reads(self):
+        test = 'test "t" {\n    std.sys.Env.Test.set("PWD", "/")\n}'
+        self.assertEqual(check_env_sets({"src/main_tests.blood": test, "src/main.blood": "namespace crap4blood"}),
+                         ["src/main_tests.blood: a test sets the environment variable PWD, but src/ does not read it"])
+        read = 'let p = std.sys.Env.var("PWD")'
+        self.assertEqual(check_env_sets({"src/main_tests.blood": test, "src/main.blood": read}), [])
+        self.assertEqual(check_env_sets({"src/main_tests.blood": read, "src/main.blood": test}), [])
 
     def test_accepts_clean_files(self):
         self.assertEqual(check_text("src/main.blood", "namespace crap4blood\nstd.sys.Fs.read_text(p)"), [])

@@ -93,3 +93,22 @@ test "reports the line number of the bad record" {
     let r = try parse_lcov("SF:a\nDA:1,1\nDA:zz\n", "/p")
     assert r is .Err(e) && e.line == 3
 }
+
+test "project_root joins the working directory and the project" {
+    assert project_root("/work", ".", false) == "/work"
+    assert project_root("/work", "sub/../p", false) == "/work/p"
+    assert project_root("/work", "/abs/p", false) == "/abs/p"
+    assert project_root(".", "/abs/p", false) == "/abs/p"
+}
+
+test "project_root keeps a backslash on other systems than Windows" {
+    assert project_root("/work/a\\b", ".", false) == "/work/a\\b"
+}
+
+test "project_root gives forward slashes on Windows" {
+    assert project_root("C:\\work\\sample", ".", true) == "C:/work/sample"
+    assert project_root("C:\\work\\sample", "sub\\p", true) == "C:/work/sample/sub/p"
+    let root = project_root("C:\\work\\sample", ".", true)
+    assert normalize_path("src\\main.blood", root) == "src/main.blood"
+    assert normalize_path("./src/main.blood", root) == "src/main.blood"
+}
