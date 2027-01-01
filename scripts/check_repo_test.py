@@ -63,7 +63,13 @@ class CheckRepoTest(unittest.TestCase):
     def test_comment_lines_have_a_maximum_for_each_file(self):
         self.assertEqual(
             MAX_COMMENT_LINES,
-            {"src/score.blood": 2, "src/report.blood": 1, "src/lcov.blood": 2, "src/outline.blood": 2},
+            {
+                "src/score.blood": 2,
+                "src/report.blood": 1,
+                "src/lcov.blood": 2,
+                "src/outline.blood": 2,
+                "src/ranges.blood": 8,
+            },
         )
         text = "// a\nlet x = 1 // b\n// c\n"
         self.assertTrue(check_blood_rules("src/score.blood", text))
@@ -72,6 +78,8 @@ class CheckRepoTest(unittest.TestCase):
         for path in ["src/lcov.blood", "src/outline.blood"]:
             self.assertTrue(check_blood_rules(path, "// a\n// b\n// c\n"))
             self.assertEqual(check_blood_rules(path, "// a\n// b\n"), [])
+        self.assertTrue(check_blood_rules("src/ranges.blood", "// a\n" * 9))
+        self.assertEqual(check_blood_rules("src/ranges.blood", "// a\n" * 8), [])
         self.assertEqual(check_blood_rules("src/other.blood", text), [])
 
     def test_scanner_ignores_slashes_in_literals(self):

@@ -1,11 +1,12 @@
 namespace crap4blood
 
 fn ranges_of(src: str) -> Vec<FnRange> {
-    source_ranges(src) ?? []
+    let r = try { find_ranges(tokenize(src)?)? }
+    r.ok() ?? []
 }
 
 fn fails_to_scan(src: str) -> bool {
-    let r = try source_ranges(src)
+    let r = try { find_ranges(tokenize(src)?)? }
     r.is_err()
 }
 
@@ -49,6 +50,23 @@ test "character literals are one token" {
     let t = texts("'}' '\\'' '\\u{41}' x")
     assert t.len() == 4
     assert t[3] == "x"
+}
+
+test "unicode in comments, strings, raw strings, characters and names" {
+    let src = r#"fn café() {
+    // π
+    let a = "π"
+    let b = r"π"
+    let c = 'π'
+    let d = "${"π"}"
+}
+"#
+    assert ranges_of(src) == [range("café", 1, 7)]
+    let toks = tokenize(src)?
+    assert toks[0].text == "fn"
+    assert toks[1].text == "café"
+    assert toks[toks.len() - 1].text == "}"
+    assert toks[toks.len() - 1].line == 7
 }
 
 test "raw strings are one token" {

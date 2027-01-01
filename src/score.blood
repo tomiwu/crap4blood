@@ -43,7 +43,7 @@ pub fn count_failures(rows: Vec<Scored>, threshold: f64) -> u64 {
 priv fn range_table(sources: Vec<Source>) -> Map<str, Vec<FnRange>> fails { RangeError } {
     let table: Map<str, Vec<FnRange>> = Map.new()
     for s in sources {
-        table.insert(s.file.clone(), source_ranges(s.text)?)
+        table.insert(s.file.clone(), find_ranges(tokenize(s.text)?)?)
     }
     table
 }
