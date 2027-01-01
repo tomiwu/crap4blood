@@ -118,6 +118,8 @@ LINUX_STEPS = [
     "run: sudo apt-get update && sudo apt-get install -y clang lld",
     "run: bash scripts/require-clang.sh",
 ]
+
+
 def job_names(text):
     return re.findall(r"^  (\w[\w-]*):[ \t]*$", text.partition("\njobs:\n")[2], re.M)
 
@@ -320,12 +322,16 @@ def check_dependency_automation(texts):
 UPDATE_SCRIPT = "scripts/update-blood.sh"
 UPDATE_SCRIPT_PHRASES = [
     "gh pr create", "gh workflow run ci.yml --ref", "gh workflow run auto-merge-deps.yml", "scripts/update_pins.py",
+    "--state open", "scripts/update_pins.py next",
 ]
 
 
 def check_update_script(text):
     """The script must start CI and auto-merge itself: a pull request from GITHUB_TOKEN starts no workflow."""
-    return [f"{UPDATE_SCRIPT}: must contain {phrase!r}" for phrase in UPDATE_SCRIPT_PHRASES if phrase not in text]
+    errors = [f"{UPDATE_SCRIPT}: must contain {phrase!r}" for phrase in UPDATE_SCRIPT_PHRASES if phrase not in text]
+    if "--state all" in text:
+        errors.append(f"{UPDATE_SCRIPT}: a closed pull request must not stop a later update")
+    return errors
 
 
 README_DEPENDENCIES = [
@@ -428,11 +434,11 @@ def main():
     ci = ROOT / CI_PATH
     precommit = ROOT / "scripts/precommit.sh"
     if ci.is_file() and precommit.is_file():
+        precommit_text, ci_text = precommit.read_text(encoding="utf-8"), ci.read_text(encoding="utf-8")
         names = {Path(f).name for f in files if re.fullmatch(r"scripts/e2e[\w-]*\.sh", f)}
-        errors.extend(check_e2e_wiring(names, precommit.read_text(encoding="utf-8"), ci.read_text(encoding="utf-8")))
-    if ci.is_file() and precommit.is_file():
+        errors.extend(check_e2e_wiring(names, precommit_text, ci_text))
         tests = {Path(f).name for f in files if re.fullmatch(r"scripts/\w+_test\.py", f)}
-        errors.extend(check_test_wiring(tests, precommit.read_text(encoding="utf-8"), ci.read_text(encoding="utf-8")))
+        errors.extend(check_test_wiring(tests, precommit_text, ci_text))
     protect, loop, readme = (ROOT / f for f in ["scripts/protect-main.sh", ".sandcastle/main.mts", "README.md"])
     if ci.is_file() and protect.is_file() and loop.is_file():
         texts = [f.read_text(encoding="utf-8") for f in (ci, protect, loop)]

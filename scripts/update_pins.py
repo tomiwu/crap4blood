@@ -37,17 +37,13 @@ def version_key(version):
     return tuple(int(part) for part in version.split("."))
 
 
-def first_pin(text, patterns):
-    return next((m.group("pin") for pattern in patterns if (m := pattern.search(text))), None)
-
-
 def current_pins(texts):
     """The pinned Blood version and the pinned bloodwork commit."""
-    blood = first_pin(texts.get("package.blood", ""), [TOOLCHAIN])
-    commit = first_pin(texts.get(INSTALL, ""), BLOODWORK_PINS[INSTALL])
+    blood = TOOLCHAIN.search(texts.get("package.blood", ""))
+    commit = BLOODWORK_PINS[INSTALL][0].search(texts.get(INSTALL, ""))
     if blood is None or commit is None:
         raise ValueError("package.blood has no toolchain pin, or scripts/install-bloodwork.sh has no commit pin")
-    return blood, commit
+    return blood.group("pin"), commit.group("pin")
 
 
 def plan(current, latest):
@@ -55,6 +51,8 @@ def plan(current, latest):
     (blood, commit), (new_blood, new_commit) = current, latest
     blood_changed = version_key(new_blood) > version_key(blood)
     commit_changed = new_commit != commit
+    if commit_changed:
+        check_value(new_commit, COMMIT, "bloodwork commit")
     if not (blood_changed or commit_changed):
         return {"changed": "false"}
     blood_pin = new_blood if blood_changed else blood
@@ -66,11 +64,25 @@ def plan(current, latest):
     }
 
 
+def next_action(changed, open_pr, remote_branch):
+    """What the update script does. An open pull request stops the run. A branch without a pull request still opens one."""
+    if not changed:
+        return "current"
+    if open_pr:
+        return "exists"
+    return "open" if remote_branch else "create"
+
+
 def set_pin(text, pattern, value):
-    """Replace the pin of each match. Fail when there is no match."""
     if not pattern.search(text):
         raise ValueError(f"no pin for {pattern.pattern!r}")
-    return pattern.sub(lambda m: m.group(0)[: m.start("pin") - m.start()] + value + m.group(0)[m.end("pin") - m.start():], text)
+
+    def replace(match):
+        whole = match.group(0)
+        start, end = match.start("pin") - match.start(), match.end("pin") - match.start()
+        return whole[:start] + value + whole[end:]
+
+    return pattern.sub(replace, text)
 
 
 def set_pins(texts, table, value):
@@ -117,10 +129,17 @@ def main(argv):
     plan_parser = sub.add_parser("plan", help="print key=value lines")
     plan_parser.add_argument("blood")
     plan_parser.add_argument("bloodwork")
+    next_parser = sub.add_parser("next", help="print current, exists, open or create")
+    next_parser.add_argument("changed")
+    next_parser.add_argument("open_pr")
+    next_parser.add_argument("remote_branch")
     apply_parser = sub.add_parser("apply", help="change the pins in the files")
     for name in ["blood", "x86-sha", "arm-sha", "bloodwork"]:
         apply_parser.add_argument(f"--{name}")
     args = parser.parse_args(argv)
+    if args.command == "next":
+        print(next_action(args.changed == "true", args.open_pr == "true", args.remote_branch == "true"))
+        return 0
     texts = read_all()
     if args.command == "plan":
         result = plan(current_pins(texts), (args.blood, args.bloodwork))

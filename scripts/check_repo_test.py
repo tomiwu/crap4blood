@@ -314,16 +314,19 @@ class DependencyAutomationTest(unittest.TestCase):
     def test_the_update_script_starts_ci_and_the_auto_merge(self):
         script = (ROOT / UPDATE_SCRIPT).read_text(encoding="utf-8")
         self.assertEqual(check_update_script(script), [])
-        for phrase in ["gh workflow run ci.yml --ref", "gh workflow run auto-merge-deps.yml", "gh pr create"]:
+        for phrase in ["gh workflow run ci.yml --ref", "gh workflow run auto-merge-deps.yml", "gh pr create",
+                       "--state open", "scripts/update_pins.py next"]:
             with self.subTest(phrase=phrase):
                 self.assertTrue(check_update_script(script.replace(phrase, "echo")))
+        self.assertTrue(check_update_script(script.replace("--state open", "--state all")))
         self.assertTrue(check_update_script(""))
 
     def test_the_readme_explains_the_dependency_updates(self):
         readme = (ROOT / README).read_text(encoding="utf-8")
         self.assertEqual(check_readme_dependencies(readme), [])
         self.assertTrue(check_readme_dependencies(readme.replace("## Dependency updates", "## Other", 1)))
-        for name in ["Dependabot", "update-blood.yml", "auto-merge-deps.yml", "GITHUB_TOKEN", "scripts/build-image.sh", "rebuild"]:
+        for name in ["Dependabot", "update-blood.yml", "auto-merge-deps.yml", "deps/blood-", "GITHUB_TOKEN",
+                     "scripts/protect-main.sh", "scripts/build-image.sh", "scripts/start-loop.sh", "rebuild"]:
             with self.subTest(name=name):
                 self.assertTrue(check_readme_dependencies(readme.replace(name, "x")))
 

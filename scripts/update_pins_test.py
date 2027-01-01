@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from update_pins import (
-    BLOODWORK_PINS, CHECKSUM_PINS, ROOT, VERSION_PINS, apply_pins, current_pins, plan, version_key,
+    BLOODWORK_PINS, CHECKSUM_PINS, ROOT, VERSION_PINS, apply_pins, current_pins, next_action, plan, version_key,
 )
 
 OLD_COMMIT = "64d0f8ae65b8fe1141298f7d316a8340973706ba"
@@ -52,6 +52,14 @@ class UpdatePinsTest(unittest.TestCase):
         self.assertEqual((work["blood_changed"], work["bloodwork_changed"]), ("false", "true"))
         both = plan(("0.0.30", OLD_COMMIT), ("0.0.31", NEW_COMMIT))
         self.assertEqual(both["branch"], "deps/blood-0.0.31-bloodwork-aaaaaaa")
+        self.assertRaises(ValueError, plan, ("0.0.30", OLD_COMMIT), ("0.0.30", "main"))
+
+    def test_next_action_opens_a_pull_request_when_only_the_branch_exists(self):
+        self.assertEqual(next_action(False, False, False), "current")
+        self.assertEqual(next_action(True, True, True), "exists")
+        self.assertEqual(next_action(True, True, False), "exists")
+        self.assertEqual(next_action(True, False, True), "open")
+        self.assertEqual(next_action(True, False, False), "create")
 
     def test_apply_changes_every_blood_pin(self):
         out = apply_pins(TEXTS, blood="0.0.31", x86_sha="3" * 64, arm_sha="4" * 64)
@@ -64,6 +72,11 @@ class UpdatePinsTest(unittest.TestCase):
         self.assertIn("- Blood 0.0.31\n- Clang 16", out["README.md"])
         self.assertEqual(out["scripts/install-bloodwork.sh"], INSTALL)
         self.assertNotIn("0.0.30", "".join(out[path] for path in VERSION_PINS))
+
+    def test_apply_changes_blood_and_bloodwork_together(self):
+        out = apply_pins(TEXTS, blood="0.0.31", x86_sha="3" * 64, arm_sha="4" * 64, bloodwork=NEW_COMMIT)
+        self.assertIn('toolchain: "0.0.31"', out["package.blood"])
+        self.assertEqual(out["scripts/install-bloodwork.sh"], f"COMMIT={NEW_COMMIT}\nwork=x\n")
 
     def test_apply_changes_the_bloodwork_commit_only(self):
         out = apply_pins(TEXTS, bloodwork=NEW_COMMIT)
