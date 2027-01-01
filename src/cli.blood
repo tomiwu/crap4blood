@@ -145,19 +145,13 @@ priv fn baseline_file(args: Vec<str>, i: u64) -> str fails { CliError } {
     file
 }
 
-priv fn with_baseline(move options: RunOptions, args: Vec<str>, i: u64) -> (u64, RunOptions) fails { CliError } {
-    match args[i] {
-        "--baseline" => (i + 2, RunOptions { baseline: .Some(baseline_file(args, i)?), ..options }),
-        "--write-baseline" => (i + 2, RunOptions { write_baseline: .Some(baseline_file(args, i)?), ..options }),
-        arg => (i + 1, with_argument(move options, arg)?),
-    }
-}
-
 priv fn with_exclusion(move options: RunOptions, args: Vec<str>, i: u64) -> (u64, RunOptions) fails { CliError } {
     match args[i] {
         "--exclude" => options.exclusions.globs.push(glob_value(option_value(args, i + 1, "--exclude needs a glob")?)?),
         "--exclude-fn" => options.exclusions.names.push(pattern_value(option_value(args, i + 1, "--exclude-fn needs a pattern")?)?),
-        _ => return with_baseline(move options, args, i)?,
+        "--baseline" => return (i + 2, RunOptions { baseline: .Some(baseline_file(args, i)?), ..options }),
+        "--write-baseline" => return (i + 2, RunOptions { write_baseline: .Some(baseline_file(args, i)?), ..options }),
+        arg => return (i + 1, with_argument(move options, arg)?),
     }
     (i + 2, options)
 }

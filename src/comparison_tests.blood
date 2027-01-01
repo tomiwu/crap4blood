@@ -34,7 +34,6 @@ test "a renamed or moved function is removed and new" {
     assert regressions(c) == 1
 }
 
-// The current order is r, w, n, c, s. `p.s` stays the same.
 fn mixed() -> Comparison {
     let rows: Vec<Scored> = [scored("p.r", 40, 20.0), scored("p.w", 10, 9.0), scored("p.n", 30, 3.0), scored("p.c", 20, 2.0), scored("p.s", 1, 1.0)]
     let old: Vec<Scored> = [scored("p.r", 1, 8.0), scored("p.c", 1, 4.5), scored("p.s", 9, 1.0), scored("p.gone", 9, 2.0)]

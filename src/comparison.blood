@@ -33,10 +33,15 @@ priv fn status_of(crap: f64, old: Option<f64>, threshold: f64) -> Status {
     }
 }
 
-priv fn scores_by_function(rows: Vec<Scored>) -> Map<(str, str), f64> {
-    let scores: Map<(str, str), f64> = Map.new()
-    for r in rows { scores.insert((r.file.clone(), r.name.clone()), r.crap) }
-    scores
+priv fn same_function(a: Scored, b: Scored) -> bool {
+    a.file == b.file && a.name == b.name
+}
+
+priv fn saved_crap(baseline: Vec<Scored>, row: Scored) -> Option<f64> {
+    match (baseline.find { b => same_function(b, row) }) {
+        .Some(b) => .Some(b.crap),
+        .None => .None,
+    }
 }
 
 priv fn change(r: Scored, old: Option<f64>, threshold: f64) -> Change {
@@ -44,11 +49,10 @@ priv fn change(r: Scored, old: Option<f64>, threshold: f64) -> Change {
 }
 
 pub fn compare(rows: Vec<Scored>, baseline: Vec<Scored>, threshold: f64) -> Comparison {
-    let old = scores_by_function(baseline)
-    let current = scores_by_function(rows)
+    let gone = [r.clone() for r in baseline if (rows.find { c => same_function(c, r) }).is_none()]
     Comparison {
-        changes: [change(r, old.get_cloned((r.file.clone(), r.name.clone())), threshold) for r in rows],
-        removed: sort_rows([r.clone() for r in baseline if !current.contains((r.file.clone(), r.name.clone()))], .Name).sorted_by_key { r => r.file.clone() },
+        changes: [change(r, saved_crap(baseline, r), threshold) for r in rows],
+        removed: sort_rows(gone, .Name).sorted_by_key { r => r.file.clone() },
     }
 }
 
@@ -91,15 +95,24 @@ priv fn gate_line(c: Comparison) -> str {
 }
 
 priv fn change_table(c: Comparison, display: Display) -> str {
-    let changed = ["${status_text(x.status)} ${x.row.file}:${x.row.start} ${x.row.name} ${old_score(x.old)} -> ${fixed(x.row.crap, 100, 2)}\n" for x in displayed_changes(c, display)]
+    let changed = [
+        "${status_text(x.status)} ${x.row.file}:${x.row.start} ${x.row.name} ${old_score(x.old)} -> ${fixed(x.row.crap, 100, 2)}\n"
+        for x in displayed_changes(c, display)
+    ]
     let removed = ["REMOVED ${r.file} ${r.name}\n" for r in c.removed]
     "${std.text.join(changed, "")}${std.text.join(removed, "")}${gate_line(c)}"
 }
 
 priv fn change_markdown(c: Comparison, display: Display) -> str {
     let header = "| FILE | LINE | FUNCTION | BASELINE | CRAP | STATUS |\n|---|---:|---|---:|---:|---|\n"
-    let changed = ["| ${markdown_text(x.row.file)} | ${x.row.start} | ${markdown_text(x.row.name)} | ${old_score(x.old)} | ${fixed(x.row.crap, 100, 2)} | ${status_text(x.status)} |\n" for x in displayed_changes(c, display)]
-    let removed = ["| ${markdown_text(r.file)} |  | ${markdown_text(r.name)} | ${fixed(r.crap, 100, 2)} |  | REMOVED |\n" for r in c.removed]
+    let changed = [
+        "| ${markdown_text(x.row.file)} | ${x.row.start} | ${markdown_text(x.row.name)} | ${old_score(x.old)} | ${fixed(x.row.crap, 100, 2)} | ${status_text(x.status)} |\n"
+        for x in displayed_changes(c, display)
+    ]
+    let removed = [
+        "| ${markdown_text(r.file)} |  | ${markdown_text(r.name)} | ${fixed(r.crap, 100, 2)} |  | REMOVED |\n"
+        for r in c.removed
+    ]
     "$header${std.text.join(changed, "")}${std.text.join(removed, "")}\n${gate_line(c)}"
 }
 
