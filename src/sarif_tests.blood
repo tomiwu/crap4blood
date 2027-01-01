@@ -1,0 +1,37 @@
+namespace crap4blood
+
+fn sarif_with(results: str) -> str {
+    "{\"$$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"crap4blood\",\"version\":\"0.1.0\",\"rules\":[{\"id\":\"CRAP\",\"shortDescription\":{\"text\":\"CRAP score is at or above the threshold\"},\"defaultConfiguration\":{\"level\":\"error\"}}]}},\"results\":[$results]}]}\n"
+}
+
+test "SARIF has one result for each failing function" {
+    let rows: Vec<Scored> = [row("src/a.blood", 15, "p.f", 4, 0.0), row("src/a.blood", 1, "p.h", 1, 1.0)]
+    assert render_sarif(rows, 6.0, Display {}) == sarif_with("{\"ruleId\":\"CRAP\",\"ruleIndex\":0,\"level\":\"error\",\"message\":{\"text\":\"p.f has CRAP 20.00, threshold 6.00\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"src/a.blood\"},\"region\":{\"startLine\":15,\"endLine\":16}}}]}")
+}
+
+test "SARIF keeps the selected order" {
+    let text = render_sarif([row("b", 1, "p.f", 4, 0.0), row("a", 1, "p.g", 3, 0.0)], 6.0, Display { sort: .File })
+    assert text.split("\"ruleId\"").len() == 3
+    assert text.split("\"ruleId\"")[1].contains("p.g has CRAP 12.00")
+}
+
+test "SARIF has an empty list when no displayed function fails" {
+    let rows: Vec<Scored> = [row("a", 1, "p.f", 1, 1.0), row("b", 1, "p.g", 4, 0.0)]
+    assert render_sarif(rows, 99.0, Display {}) == sarif_with("")
+    assert render_sarif(rows, 99.0, Display { filter: .Failed }) == sarif_with("")
+    assert render_sarif(rows, 6.0, Display { sort: .File, top: .Some(1) }) == sarif_with("")
+}
+
+test "a SARIF URI is a relative reference" {
+    assert relative_uri("src/a.blood") == "src/a.blood"
+    assert relative_uri("src/a b/é.blood") == "src/a%20b/%C3%A9.blood"
+    assert relative_uri("a%20?#[x]\\\"\n.blood") == "a%2520%3F%23%5Bx%5D%5C%22%0A.blood"
+    assert relative_uri("c:a/b@(1)+~.blood") == "c%3Aa/b@(1)+~.blood"
+}
+
+test "SARIF escapes JSON text" {
+    let text = render_sarif([row("a\"b.blood", 1, "p.q\"\\\n%", 4, 0.0)], 6.0, Display {})
+    assert text.contains("\"text\":\"p.q\\\"\\\\\\n% has CRAP 20.00, threshold 6.00\"")
+    assert text.contains("\"uri\":\"a%22b.blood\"")
+    assert text.lines().len() == 1
+}

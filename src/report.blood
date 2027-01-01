@@ -1,5 +1,9 @@
 namespace crap4blood
 
+pub fn version() -> str {
+    "0.1.0"
+}
+
 priv fn padding(text: str, width: u64, fill: str) -> str {
     std.text.repeat(fill, std.num.max(text.len(), width) - text.len())
 }
@@ -9,6 +13,10 @@ pub fn fixed(x: f64, scale: u64, places: u64) -> str {
     let n = (x * scale.to_f64() + 0.5).to_u64()
     let digits = "${n % scale}"
     if places > 0 { "${n / scale}.${padding(digits, places, "0")}$digits" } else { "${n / scale}" }
+}
+
+pub fn percent(coverage: f64) -> str {
+    "${fixed(coverage * 100.0, 10, 1)}%"
 }
 
 priv fn render_row(r: Vec<str>, widths: Vec<u64>) -> str {
@@ -60,6 +68,14 @@ pub fn select_rows(rows: Vec<Scored>, threshold: f64, display: Display) -> Vec<S
     sort_rows(shown, display.sort).slice(0, std.num.min(display.top ?? shown.len(), shown.len()))
 }
 
+pub fn displayed_failures(rows: Vec<Scored>, threshold: f64, display: Display) -> Vec<Scored> {
+    select_rows(rows, threshold, display).filter { r => exceeds(r.crap, threshold) }
+}
+
+pub fn failure_message(r: Scored, threshold: f64) -> str {
+    "${r.name} has CRAP ${fixed(r.crap, 100, 2)}, threshold ${fixed(threshold, 100, 2)}"
+}
+
 pub fn result_line(rows: Vec<Scored>, threshold: f64) -> str {
     let failed = count_failures(rows, threshold)
     if failed == 0 {
@@ -70,9 +86,8 @@ pub fn result_line(rows: Vec<Scored>, threshold: f64) -> str {
 }
 
 priv fn table_row(r: Scored, threshold: f64) -> Vec<str> {
-    let coverage = "${fixed(r.coverage * 100.0, 10, 1)}%"
     let mark = if exceeds(r.crap, threshold) { "  FAIL" } else { "" }
-    [r.file.clone(), "${r.start}", r.name.clone(), "${r.cc}", coverage, fixed(r.crap, 100, 2), mark]
+    [r.file.clone(), "${r.start}", r.name.clone(), "${r.cc}", percent(r.coverage), fixed(r.crap, 100, 2), mark]
 }
 
 pub fn render_table(rows: Vec<Scored>, threshold: f64, display: Display) -> str {
@@ -87,12 +102,22 @@ pub fn render_table(rows: Vec<Scored>, threshold: f64, display: Display) -> str 
 pub enum Format {
     Table
     Json
+    Markdown
+    Github
+    Sarif
+}
+
+@derive(Copy, Eq, Show)
+pub enum SummaryFormat {
+    Table
+    Json
+    Markdown
 }
 
 @derive(Copy, Eq, Show)
 pub enum View {
-    Full { display: Display }
-    Summary
+    Full(Format, Display)
+    Summary(SummaryFormat)
 }
 
 @derive(std.Json)
@@ -131,11 +156,19 @@ pub fn summarize(rows: Vec<Scored>, threshold: f64) -> Summary requires !rows.is
     Summary { functions, passed: functions - failed, failed, average_crap: total / functions.to_f64(), worst: sort_rows(rows, .Crap)[0].clone() }
 }
 
+pub fn summary_lines(s: Summary, file: str, name: str) -> Vec<str> {
+    [
+        "functions: ${s.functions}",
+        "passed: ${s.passed}",
+        "failed: ${s.failed}",
+        "average CRAP: ${fixed(s.average_crap, 100, 2)}",
+        "worst: $file:${s.worst.start} $name CRAP ${fixed(s.worst.crap, 100, 2)}",
+    ]
+}
+
 pub fn render_summary(rows: Vec<Scored>, threshold: f64) -> str {
     let s = summarize(rows, threshold)
-    let worst = "${s.worst.file}:${s.worst.start} ${s.worst.name} CRAP ${fixed(s.worst.crap, 100, 2)}"
-    let totals = "functions: ${s.functions}\npassed: ${s.passed}\nfailed: ${s.failed}\naverage CRAP: ${fixed(s.average_crap, 100, 2)}\n"
-    "${totals}worst: $worst\n${result_line(rows, threshold)}"
+    "${std.text.join(summary_lines(s, s.worst.file, s.worst.name), "\n")}\n${result_line(rows, threshold)}"
 }
 
 pub fn render_json_summary(rows: Vec<Scored>, threshold: f64) -> str {
@@ -143,11 +176,21 @@ pub fn render_json_summary(rows: Vec<Scored>, threshold: f64) -> str {
     "${std.json.encode(JsonSummary { threshold, passed: summary.failed == 0, summary })}\n"
 }
 
-pub fn render(rows: Vec<Scored>, threshold: f64, format: Format, view: View) -> str {
-    match (format, view) {
-        (.Table, .Full(display)) => render_table(rows, threshold, display),
-        (.Json, .Full(display)) => render_json(rows, threshold, display),
-        (.Table, .Summary) => render_summary(rows, threshold),
-        (.Json, .Summary) => render_json_summary(rows, threshold),
+priv fn render_full(rows: Vec<Scored>, threshold: f64, format: Format, display: Display) -> str {
+    match format {
+        .Table => render_table(rows, threshold, display),
+        .Json => render_json(rows, threshold, display),
+        .Markdown => render_markdown(rows, threshold, display),
+        .Github => render_github(rows, threshold, display),
+        .Sarif => render_sarif(rows, threshold, display),
+    }
+}
+
+pub fn render(rows: Vec<Scored>, threshold: f64, view: View) -> str {
+    match view {
+        .Full(format, display) => render_full(rows, threshold, format, display),
+        .Summary(.Table) => render_summary(rows, threshold),
+        .Summary(.Json) => render_json_summary(rows, threshold),
+        .Summary(.Markdown) => render_markdown_summary(rows, threshold),
     }
 }

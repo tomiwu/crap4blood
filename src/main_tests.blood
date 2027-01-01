@@ -20,47 +20,51 @@ fn hits_of(lines: str) -> Vec<Hit> {
     parse_lcov("SF:src/a.blood\n${lines}end_of_record\n", "/p", .Posix) ?? []
 }
 
-fn built(lines: str, threshold: f64, format: Format, view: View) -> Report fails { CliError, OutlineError } {
+fn built(lines: str, threshold: f64, view: View) -> Report fails { CliError, OutlineError } {
     let sources: Vec<Source> = [Source { file: "src/a.blood", text: source_text() }]
-    build_report(parse_outline(outline_json())?, sources, hits_of(lines), .Posix, threshold, format, view)?
+    build_report(parse_outline(outline_json())?, sources, hits_of(lines), .Posix, threshold, view)?
 }
 
 test "build_report renders the table and returns 0 when all functions pass" {
-    let r = built("DA:3,1\nDA:4,1\nDA:5,1\nDA:7,1\nDA:8,1\nDA:9,1\n", 6.0, .Table, .Full(Display {}))?
+    let r = built("DA:3,1\nDA:4,1\nDA:5,1\nDA:7,1\nDA:8,1\nDA:9,1\n", 6.0, .Full(.Table, Display {}))?
     assert r.code == 0
     assert r.text.lines()[0].starts_with("FILE")
     assert r.text.contains("PASS 2 functions")
 }
 
 test "build_report renders JSON and returns the same exit code as the table" {
-    let json = built("DA:3,1\nDA:4,1\nDA:5,1\n", 6.0, .Json, .Full(Display {}))?
+    let json = built("DA:3,1\nDA:4,1\nDA:5,1\n", 6.0, .Full(.Json, Display {}))?
     assert json.code == 1
     assert json.text.starts_with("{\"threshold\":6.0,\"passed\":false,\"functions\":[")
     assert json.text.contains("\"start\":7,\"end\":9,\"cc\":4,\"coverage\":0.0,\"crap\":20.0")
     assert !json.text.contains("FILE")
-    assert built("DA:3,1\nDA:4,1\nDA:5,1\n", 6.0, .Table, .Full(Display {}))?.code == 1
+    assert built("DA:3,1\nDA:4,1\nDA:5,1\n", 6.0, .Full(.Table, Display {}))?.code == 1
 }
 
-test "build_report uses the threshold for the exit code in both formats" {
+fn all_formats() -> Vec<Format> {
+    [.Table, .Json, .Markdown, .Github, .Sarif]
+}
+
+test "build_report uses the threshold for the exit code in all formats" {
     let all = "DA:3,1\nDA:4,1\nDA:5,1\nDA:7,1\nDA:8,1\nDA:9,1\n"
-    assert [built(all, 4.0, f, .Full(Display {}))?.code for f in [Format.Table, Format.Json]] == [1, 1]
-    assert [built(all, 4.5, f, .Full(Display {}))?.code for f in [Format.Table, Format.Json]] == [0, 0]
+    assert [built(all, 4.0, .Full(f, Display {}))?.code for f in all_formats()] == [1, 1, 1, 1, 1]
+    assert [built(all, 4.5, .Full(f, Display {}))?.code for f in all_formats()] == [0, 0, 0, 0, 0]
 }
 
 test "the summary gives the same exit code as the full report" {
     let lines = "DA:7,1\nDA:8,1\nDA:9,1\n"
-    for view in [View.Full(Display {}), View.Summary] {
-        assert [built(lines, 4.0, f, view)?.code for f in [Format.Table, Format.Json]] == [1, 1]
-        assert [built(lines, 4.5, f, view)?.code for f in [Format.Table, Format.Json]] == [0, 0]
+    for format in [SummaryFormat.Table, SummaryFormat.Json, SummaryFormat.Markdown] {
+        assert built(lines, 4.0, .Summary(format))?.code == 1
+        assert built(lines, 4.5, .Summary(format))?.code == 0
     }
 }
 
 test "display options never change the exit code" {
     let displays: Vec<Display> = [Display { sort: .File, top: .Some(1) }, Display { filter: .Failed }, Display { sort: .Coverage, top: .Some(9) }]
     for d in displays {
-        for format in [Format.Table, Format.Json] {
-            assert built("DA:3,1\nDA:4,1\nDA:5,1\n", 6.0, format, .Full(d))?.code == 1
-            assert built("DA:7,1\nDA:8,1\nDA:9,1\n", 6.0, format, .Full(d))?.code == 0
+        for format in all_formats() {
+            assert built("DA:3,1\nDA:4,1\nDA:5,1\n", 6.0, .Full(format, d))?.code == 1
+            assert built("DA:7,1\nDA:8,1\nDA:9,1\n", 6.0, .Full(format, d))?.code == 0
         }
     }
 }
@@ -68,15 +72,24 @@ test "display options never change the exit code" {
 test "report prints only the summary" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         setup_project()?
-        assert report("/p", "src", outline_json(), hits_of("DA:3,1\n"), .Posix, Exclusions {}, 6.0, .Table, .Summary)? == 1
+        assert report("/p", "src", outline_json(), hits_of("DA:3,1\n"), .Posix, Exclusions {}, 6.0, .Summary(.Table))? == 1
         let out = std.sys.Stdio.Capture.stdout_text()?
         assert out.starts_with("functions: 2\npassed: 1\nfailed: 1\n")
         assert !out.contains("FILE")
     }
 }
 
+test "report writes nothing when GitHub has no annotation" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        setup_project()?
+        assert report("/p", "src", outline_json(), hits_of("DA:3,1\n"), .Posix, Exclusions {}, 99.0, .Full(.Github, Display {}))? == 0
+        assert report("/p", "src", outline_json(), hits_of("DA:3,1\n"), .Posix, Exclusions {}, 6.0, .Full(.Github, Display { sort: .File, top: .Some(1) }))? == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+    }
+}
+
 test "build_report rejects a function without a source" {
-    let r = try build_report(parse_outline(outline_json())?, [], hits_of(""), .Posix, 6.0, .Table, .Full(Display {}))
+    let r = try build_report(parse_outline(outline_json())?, [], hits_of(""), .Posix, 6.0, .Full(.Table, Display {}))
     assert r is .Err(e) && e.message.contains("NoSource")
 }
 
@@ -84,7 +97,7 @@ test "report prints the table and returns 0 when all functions pass" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         setup_project()?
         let hits = hits_of("DA:3,1\nDA:4,1\nDA:5,1\nDA:7,1\nDA:8,1\nDA:9,1\n")
-        assert report("/p", "src", outline_json(), hits, .Posix, Exclusions {}, 6.0, .Table, .Full(Display {}))? == 0
+        assert report("/p", "src", outline_json(), hits, .Posix, Exclusions {}, 6.0, .Full(.Table, Display {}))? == 0
         let out = std.sys.Stdio.Capture.stdout_text()?
         assert out.lines()[0].starts_with("FILE")
         assert out.contains("PASS 2 functions")
@@ -95,7 +108,7 @@ test "report prints JSON and gives the same exit code as the table" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         setup_project()?
         let hits = hits_of("DA:3,1\nDA:4,1\nDA:5,1\n")
-        assert report("/p", "src", outline_json(), hits, .Posix, Exclusions {}, 6.0, .Json, .Full(Display {}))? == 1
+        assert report("/p", "src", outline_json(), hits, .Posix, Exclusions {}, 6.0, .Full(.Json, Display {}))? == 1
         let out = std.sys.Stdio.Capture.stdout_text()?
         assert out.starts_with("{\"threshold\":6.0,\"passed\":false,\"functions\":[")
         assert out.contains("\"name\":\"p.g\"")
@@ -108,10 +121,10 @@ test "report uses the threshold for the exit code in both formats" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         setup_project()?
         let hits = hits_of("DA:3,1\nDA:4,1\nDA:5,1\nDA:7,1\nDA:8,1\nDA:9,1\n")
-        assert report("/p", "src", outline_json(), hits, .Posix, Exclusions {}, 4.0, .Table, .Full(Display {}))? == 1
-        assert report("/p", "src", outline_json(), hits, .Posix, Exclusions {}, 4.0, .Json, .Full(Display {}))? == 1
-        assert report("/p", "src", outline_json(), hits, .Posix, Exclusions {}, 4.5, .Table, .Full(Display {}))? == 0
-        assert report("/p", "src", outline_json(), hits, .Posix, Exclusions {}, 4.5, .Json, .Full(Display {}))? == 0
+        assert report("/p", "src", outline_json(), hits, .Posix, Exclusions {}, 4.0, .Full(.Table, Display {}))? == 1
+        assert report("/p", "src", outline_json(), hits, .Posix, Exclusions {}, 4.0, .Full(.Json, Display {}))? == 1
+        assert report("/p", "src", outline_json(), hits, .Posix, Exclusions {}, 4.5, .Full(.Table, Display {}))? == 0
+        assert report("/p", "src", outline_json(), hits, .Posix, Exclusions {}, 4.5, .Full(.Json, Display {}))? == 0
     }
 }
 
@@ -119,7 +132,7 @@ test "report returns 1 when a function fails" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         setup_project()?
         let hits = hits_of("DA:3,1\nDA:4,1\nDA:5,1\n")
-        assert report("/p", "src", outline_json(), hits, .Posix, Exclusions {}, 6.0, .Table, .Full(Display {}))? == 1
+        assert report("/p", "src", outline_json(), hits, .Posix, Exclusions {}, 6.0, .Full(.Table, Display {}))? == 1
         let out = std.sys.Stdio.Capture.stdout_text()?
         assert out.contains("FAIL 1/2 functions")
     }
@@ -130,7 +143,7 @@ test "report does not read a file when all its functions are excluded" {
     for exclusions in [Exclusions { globs: ["src/none.blood"], names: ["p.g"] }, Exclusions { names: ["p.g", "p.x"] }] {
         provide { std.sys.MemFs, std.sys.Stdio.Capture } {
             setup_project()?
-            assert report("/p", "src", json, hits_of("DA:3,1\n"), .Posix, exclusions, 6.0, .Table, .Full(Display {}))? == 0
+            assert report("/p", "src", json, hits_of("DA:3,1\n"), .Posix, exclusions, 6.0, .Full(.Table, Display {}))? == 0
             assert std.sys.Stdio.Capture.stdout_text()?.contains("PASS 1 functions")
         }
     }
@@ -139,14 +152,14 @@ test "report does not read a file when all its functions are excluded" {
 test "report fails without output when the exclusions remove every function" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         setup_project()?
-        let r = try report("/p", "src", outline_json(), hits_of(""), .Posix, Exclusions { names: ["p.*"] }, 6.0, .Table, .Full(Display {}))
+        let r = try report("/p", "src", outline_json(), hits_of(""), .Posix, Exclusions { names: ["p.*"] }, 6.0, .Full(.Table, Display {}))
         assert r is .Err(e) && e.message == "the exclusions remove every function in /p"
         assert std.sys.Stdio.Capture.stdout_text()? == ""
     }
 }
 
 fn report_fails(json: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
-    let r = try report("/p", "src", json, hits_of(""), .Posix, Exclusions {}, 6.0, .Table, .Full(Display {}))
+    let r = try report("/p", "src", json, hits_of(""), .Posix, Exclusions {}, 6.0, .Full(.Table, Display {}))
     r.is_err()
 }
 
@@ -179,7 +192,7 @@ test "report excludes nested packages" {
         std.sys.write_text("/p/src/m/package.blood", "Package { name: \"m\", src: \"src\" }\n")?
         let json = "{\"outline\":[{\"name\":\"p.f\",\"file\":\"src/a.blood\",\"kind\":\"fn\",\"cc\":1},{\"name\":\"n.x\",\"file\":\"src/sub/x.blood\",\"kind\":\"fn\",\"cc\":9},{\"name\":\"m.y\",\"file\":\"src/m/src/y.blood\",\"kind\":\"fn\",\"cc\":9}]}"
         let hits = hits_of("DA:3,1\nDA:4,1\nDA:5,1\n")
-        assert report("/p", "src", json, hits, .Posix, Exclusions {}, 6.0, .Table, .Full(Display {}))? == 0
+        assert report("/p", "src", json, hits, .Posix, Exclusions {}, 6.0, .Full(.Table, Display {}))? == 0
     }
 }
 
@@ -338,7 +351,7 @@ test "report matches Windows coverage paths without regard to case" {
         let json = "{\"outline\":[{\"name\":\"p.f\",\"file\":\"src\\\\a.blood\",\"kind\":\"fn\",\"cc\":1}]}"
         let lcov = "SF:c:/WORK/p/SRC/A.blood\nDA:3,1\nDA:4,1\nDA:5,1\nend_of_record\n"
         let hits = parse_lcov(lcov, "C:\\work\\p", .Windows)?
-        assert report("/p", "src", json, hits, .Windows, Exclusions {}, 6.0, .Json, .Full(Display {}))? == 0
+        assert report("/p", "src", json, hits, .Windows, Exclusions {}, 6.0, .Full(.Json, Display {}))? == 0
         let out = std.sys.Stdio.Capture.stdout_text()?
         assert out.contains("\"file\":\"src/a.blood\"")
         assert out.contains("\"coverage\":1.0")
@@ -350,7 +363,7 @@ test "report does not match Windows coverage paths of another drive" {
         setup_project()?
         let json = "{\"outline\":[{\"name\":\"p.f\",\"file\":\"src/a.blood\",\"kind\":\"fn\",\"cc\":1}]}"
         let hits = parse_lcov("SF:D:\\work\\p\\src\\a.blood\nDA:3,1\nend_of_record\n", "C:\\work\\p", .Windows)?
-        assert report("/p", "src", json, hits, .Windows, Exclusions {}, 6.0, .Json, .Full(Display {}))? == 0
+        assert report("/p", "src", json, hits, .Windows, Exclusions {}, 6.0, .Full(.Json, Display {}))? == 0
         assert std.sys.Stdio.Capture.stdout_text()?.contains("\"coverage\":0.0")
     }
 }

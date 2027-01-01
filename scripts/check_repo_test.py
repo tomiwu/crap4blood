@@ -88,6 +88,9 @@ class CheckRepoTest(unittest.TestCase):
                 "src/io.blood": 3,
                 "src/main.blood": 0,
                 "src/exclude.blood": 1,
+                "src/markdown.blood": 0,
+                "src/github.blood": 0,
+                "src/sarif.blood": 1,
             },
         )
         text = "// a\nlet x = 1 // b\n// c\n"
@@ -130,7 +133,7 @@ class CheckRepoTest(unittest.TestCase):
             for path in ["src/io.blood", "src/main.blood"]:
                 with self.subTest(path=path, effect=effect):
                     self.assertEqual(check_text(path, text), [])
-            for path in ["src/cli.blood", "src/report.blood"]:
+            for path in ["src/cli.blood", "src/report.blood", "src/markdown.blood", "src/github.blood", "src/sarif.blood"]:
                 with self.subTest(path=path, effect=effect):
                     self.assertEqual(check_text(path, text), [f"{path}: side effects are allowed only in src/io.blood and src/main.blood"])
 

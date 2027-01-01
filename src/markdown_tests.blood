@@ -1,0 +1,37 @@
+namespace crap4blood
+
+test "the Markdown table has failing and passing functions" {
+    let rows: Vec<Scored> = [row("src/a.blood", 7, "p.g", 2, 1.0), row("src/a.blood", 15, "p.f", 4, 0.0)]
+    assert render_markdown(rows, 6.0, Display {}) == "| FILE | LINE | FUNCTION | CC | COV | CRAP | STATUS |\n|---|---:|---|---:|---:|---:|---|\n| src/a.blood | 15 | p.f | 4 | 0.0% | 20.00 | FAIL |\n| src/a.blood | 7 | p.g | 2 | 100.0% | 2.00 | PASS |\n\nFAIL 1/2 functions have CRAP >= 6.00\n"
+}
+
+test "the Markdown table without displayed functions has the header and the result" {
+    let rows: Vec<Scored> = [row("a", 1, "p.f", 1, 1.0)]
+    assert render_markdown(rows, 6.0, Display { filter: .Failed }) == "| FILE | LINE | FUNCTION | CC | COV | CRAP | STATUS |\n|---|---:|---|---:|---:|---:|---|\n\nPASS 1 functions\n"
+}
+
+test "the Markdown result counts a function that the display hides" {
+    let rows: Vec<Scored> = [row("a", 1, "p.f", 1, 1.0), row("b", 1, "p.g", 6, 1.0)]
+    let text = render_markdown(rows, 6.0, Display { sort: .File, top: .Some(1) })
+    assert !text.contains("p.g") && text.ends_with("| PASS |\n\nFAIL 1/2 functions have CRAP >= 6.00\n")
+}
+
+test "Markdown text escapes HTML first, then the Markdown characters" {
+    assert markdown_text("a&b<c>&lt;") == "a&amp;b&lt;c&gt;&amp;lt;"
+    assert markdown_text("\\|`*_[]") == "\\\\\\|\\`\\*\\_\\[\\]"
+    assert markdown_text("a\\|b") == "a\\\\\\|b"
+    assert markdown_text("a\r\nb\nc") == "a  b c"
+    assert markdown_text("src/é.blood") == "src/é.blood"
+}
+
+test "a file name and a function name stay in their Markdown cells" {
+    let text = render_markdown([row("src/a|b.blood", 1, "p.my_f\n| x", 1, 1.0)], 6.0, Display {})
+    assert text.lines()[2] == "| src/a\\|b.blood | 1 | p.my\\_f \\| x | 1 | 100.0% | 1.00 | PASS |"
+    assert text.lines().len() == 5
+}
+
+test "the Markdown summary is a list and the result" {
+    let rows: Vec<Scored> = [row("src/a_b.blood", 5, "p.my_g", 3, 0.0), row("a", 1, "p.f", 1, 1.0)]
+    assert render_markdown_summary(rows, 6.0) == "- functions: 2\n- passed: 1\n- failed: 1\n- average CRAP: 6.50\n- worst: src/a\\_b.blood:5 p.my\\_g CRAP 12.00\n\nFAIL 1/2 functions have CRAP >= 6.00\n"
+    assert render_markdown_summary(rows, 12.5).ends_with("CRAP 12.00\n\nPASS 2 functions\n")
+}

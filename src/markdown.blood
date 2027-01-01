@@ -1,0 +1,24 @@
+namespace crap4blood
+
+priv fn markdown_text(text: str) -> str {
+    let html = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    let escaped = ["\\", "|", "`", "*", "_", "[", "]"].fold(html) { acc, c => acc.replace(c, "\\$c") }
+    escaped.replace("\r", " ").replace("\n", " ")
+}
+
+priv fn markdown_row(r: Scored, threshold: f64) -> str {
+    let status = if exceeds(r.crap, threshold) { "FAIL" } else { "PASS" }
+    "| ${markdown_text(r.file)} | ${r.start} | ${markdown_text(r.name)} | ${r.cc} | ${percent(r.coverage)} | ${fixed(r.crap, 100, 2)} | $status |\n"
+}
+
+pub fn render_markdown(rows: Vec<Scored>, threshold: f64, display: Display) -> str {
+    let header = "| FILE | LINE | FUNCTION | CC | COV | CRAP | STATUS |\n|---|---:|---|---:|---:|---:|---|\n"
+    let body = std.text.join([markdown_row(r, threshold) for r in select_rows(rows, threshold, display)], "")
+    "$header$body\n${result_line(rows, threshold)}"
+}
+
+pub fn render_markdown_summary(rows: Vec<Scored>, threshold: f64) -> str {
+    let s = summarize(rows, threshold)
+    let items = summary_lines(s, markdown_text(s.worst.file), markdown_text(s.worst.name))
+    "- ${std.text.join(items, "\n- ")}\n\n${result_line(rows, threshold)}"
+}

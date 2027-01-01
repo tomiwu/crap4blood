@@ -5,12 +5,12 @@ pub struct Report {
     code: u8
 }
 
-pub fn build_report(defs: Vec<Def>, sources: Vec<Source>, hits: Vec<Hit>, rules: PathRules, threshold: f64, format: Format, view: View) -> Report fails { CliError } {
+pub fn build_report(defs: Vec<Def>, sources: Vec<Source>, hits: Vec<Hit>, rules: PathRules, threshold: f64, view: View) -> Report fails { CliError } {
     let rows = try { analyze(defs, sources, align_hits(hits, distinct_files(defs), rules))? } catch { e => fail CliError { message: "$e" } }
-    Report { text: render(rows, threshold, format, view), code: if count_failures(rows, threshold) > 0 { 1 } else { 0 } }
+    Report { text: render(rows, threshold, view), code: if count_failures(rows, threshold) > 0 { 1 } else { 0 } }
 }
 
-pub fn report(project: str, dir: str, outline: str, hits: Vec<Hit>, rules: PathRules, exclusions: Exclusions, threshold: f64, format: Format, view: View) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+pub fn report(project: str, dir: str, outline: str, hits: Vec<Hit>, rules: PathRules, exclusions: Exclusions, threshold: f64, view: View) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
     let found = load_defs(project, dir, outline, rules)?
     if found.is_empty() {
         fail CliError { message: "no functions found in $project" }
@@ -20,12 +20,12 @@ pub fn report(project: str, dir: str, outline: str, hits: Vec<Hit>, rules: PathR
         fail CliError { message: "the exclusions remove every function in $project" }
     }
     let sources = [Source { file: f.clone(), text: read_text("$project/$f")? } for f in distinct_files(defs)]
-    let built = build_report(defs, sources, hits, rules, threshold, format, view)?
+    let built = build_report(defs, sources, hits, rules, threshold, view)?
     emit(built.text)?
     built.code
 }
 
-priv fn analyze_project(project: str, lcov: Option<str>, exclusions: Exclusions, threshold: f64, format: Format, view: View) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
+priv fn analyze_project(project: str, lcov: Option<str>, exclusions: Exclusions, threshold: f64, view: View) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
     let rules = path_rules(std.path.host_flavor())
     let dir = source_dir(read_text("$project/package.blood")?)
     let root = absolute_root(project, rules)?
@@ -33,14 +33,14 @@ priv fn analyze_project(project: str, lcov: Option<str>, exclusions: Exclusions,
         .Some(file) => load_hits(file, root, rules)?,
         .None => measured_hits(project, dir, root, rules)?,
     }
-    report(project, dir, run_map(project, dir)?, hits, rules, exclusions, threshold, format, view)?
+    report(project, dir, run_map(project, dir)?, hits, rules, exclusions, threshold, view)?
 }
 
 pub fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
     match parse_args(args)? {
         .Help => { emit(usage_text())?; 0 },
         .Version => { emit(version_text())?; 0 },
-        .Run { project, lcov, threshold, format, view, exclusions } => analyze_project(project, lcov, exclusions, threshold, format, view)?,
+        .Run { project, lcov, threshold, view, exclusions } => analyze_project(project, lcov, exclusions, threshold, view)?,
     }
 }
 

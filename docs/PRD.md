@@ -91,6 +91,9 @@ crap4blood --version
 - `src/ranges.blood`: find function ranges and calculate coverage.
 - `src/score.blood`: calculate the CRAP score.
 - `src/report.blood`: write the table and JSON reports.
+- `src/markdown.blood`: write the Markdown report.
+- `src/github.blood`: write the GitHub annotations.
+- `src/sarif.blood`: write the SARIF report.
 - `src/*_tests.blood`: tests beside the modules.
 - `tests/sample/`: a separate Blood package for end-to-end tests. The main package does not compile it.
 
