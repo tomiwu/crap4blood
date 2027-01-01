@@ -31,7 +31,7 @@ crap4blood --version
 
 - `PROJECT` is the directory that contains `package.blood`. Default: `.`.
 - Without `--lcov FILE`, the command runs `bloodwork --root PROJECT --lcov TEMP/coverage.info SRC` in a private temporary directory. This runs the tests of `PROJECT`. `SRC` is the source directory of the project. The command removes the temporary directory at the end. The output of bloodwork goes to stderr. If bloodwork is missing, fails or writes no LCOV file, the exit code is 2.
-- `--lcov FILE` names an LCOV file, for example from `bloodwork --lcov FILE`. A relative `FILE` is relative to the current directory. With this option, the command does not run bloodwork and does not run tests.
+- `--lcov FILE` names an LCOV file, for example from `bloodwork --lcov FILE`. A relative `FILE` is relative to the current directory. The file must be UTF-8. A leading UTF-8 byte order mark is accepted. A UTF-16 file is an error with exit code 2. With this option, the command does not run bloodwork and does not run tests.
 - `--threshold N` sets the threshold. `N` is a positive finite number, for example `4` or `7.5`. Default: 6. A function fails when its exact score is greater than or equal to `N`. The command does not round the score before it compares. Other values, for example `0`, `-1`, `nan` and `inf`, give exit code 2.
 - `--json` writes one JSON object instead of the table. See below.
 - Unknown options and extra arguments give exit code 2.

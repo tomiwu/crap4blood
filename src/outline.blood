@@ -29,7 +29,7 @@ priv fn text_between_first_quotes(text: str) -> str {
 }
 
 pub fn source_dir(manifest: str) -> str {
-    let lines = [l.trim() for l in manifest.replace("{", "\n").replace(",", "\n").lines()]
+    let lines = [l.trim() for l in without_bom(manifest).replace("{", "\n").replace(",", "\n").lines()]
     let .Some(line) = lines.find { l => l.starts_with("src:") } else { return "." }
     let value = text_between_first_quotes(line)
     if value.is_empty() { "." } else { value }

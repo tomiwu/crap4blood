@@ -187,7 +187,7 @@ priv fn read_record(raw: str, move state: Records, root: str, rules: PathRules, 
 }
 
 pub fn parse_lcov(text: str, root: str, rules: PathRules) -> Vec<Hit> fails { LcovError } {
-    let lines = text.lines()
+    let lines = without_bom(text).lines()
     loop (i: u64 = 0, state: Records = Records { file: "", hits: [] }) {
         if i == lines.len() { break state.hits }
         continue(i + 1, read_record(lines[i].trim(), move state, root, rules, i + 1)?)

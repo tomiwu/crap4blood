@@ -73,6 +73,12 @@ const BSLASH: u8 = 92
 const UNDERSCORE: u8 = 95
 const OPEN_BRACE: u8 = 123
 
+const BOM: str = "\u{FEFF}"
+
+pub fn without_bom(text: str) -> str {
+    if text.starts_with(BOM) { text[BOM.len()..text.len()].clone() } else { text.clone() }
+}
+
 priv fn byte_at(src: str, i: u64) -> u8 {
     if i < src.len() { src.byte(i) } else { 0 }
 }
@@ -224,7 +230,8 @@ priv fn scan(src: str, i: u64) -> Scan fails { RangeError } {
     Scan { end, text: .Some(src[i..end].clone()) }
 }
 
-pub fn tokenize(src: str) -> Vec<Token> fails { RangeError } {
+pub fn tokenize(text: str) -> Vec<Token> fails { RangeError } {
+    let src = without_bom(text)
     loop (i: u64 = 0, line: u64 = 1, tokens: Vec<Token> = []) {
         if i >= src.len() {
             break tokens
