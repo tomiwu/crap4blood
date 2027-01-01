@@ -1,12 +1,10 @@
 namespace crap4blood
 
-// The JSON of `blood map --outline --json` is wrong or has the wrong shape.
 @derive(Show)
 pub struct OutlineError {
     reason: str
 }
 
-// One definition of the outline. The outline has more fields. They are not needed.
 @derive(std.Json)
 pub struct Def {
     name: str
@@ -20,29 +18,21 @@ priv struct Doc {
     outline: Vec<Def>
 }
 
-// Decode the output of `blood map --outline --json`.
 pub fn parse_outline(text: str) -> Vec<Def> fails { OutlineError } {
     let doc = try { std.json.decode<Doc>(text)? } catch { _ => fail OutlineError { reason: "invalid outline JSON" } }
     doc.outline
 }
 
-// The text between the first two quotes of `text`. Empty when there is no quoted text.
-priv fn quoted(text: str) -> str {
+priv fn text_between_first_quotes(text: str) -> str {
     let parts = text.split("\"")
     if parts.len() >= 3 { parts[1].clone() } else { "" }
 }
 
-// Read the `src` field of `package.blood`. Without the field, the source directory is the package root.
-// The manifest can be on one line, and a field can have a comment after it.
 pub fn source_dir(manifest: str) -> str {
-    for raw in manifest.replace("{", "\n").replace(",", "\n").lines() {
-        let line = raw.trim()
-        if line.starts_with("src:") {
-            let value = quoted(line)
-            return if value.is_empty() { "." } else { value }
-        }
-    }
-    "."
+    let lines = [l.trim() for l in manifest.replace("{", "\n").replace(",", "\n").lines()]
+    let .Some(line) = lines.find { l => l.starts_with("src:") } else { return "." }
+    let value = text_between_first_quotes(line)
+    if value.is_empty() { "." } else { value }
 }
 
 pub fn is_test_file(path: str) -> bool {
@@ -51,18 +41,8 @@ pub fn is_test_file(path: str) -> bool {
     name == "tests.blood" || name.ends_with("_test.blood") || name.ends_with("_tests.blood") || name.ends_with("_spec.blood")
 }
 
-// True when `file` is inside the directory `dir`. The directory `.` holds every file.
 pub fn in_dir(file: str, dir: str) -> bool {
     dir == "." || file.starts_with("$dir/")
-}
-
-priv fn in_any(file: str, dirs: Vec<str>) -> bool {
-    for d in dirs {
-        if in_dir(file, d) {
-            return true
-        }
-    }
-    false
 }
 
 // Without a source directory, the package root holds `tests/` and the standard library of `blood map`.
@@ -70,57 +50,30 @@ priv fn is_reserved(file: str, dir: str) -> bool {
     dir == "." && (file.starts_with("tests/") || file.starts_with("std/"))
 }
 
-// True when the file belongs to the project and is not a test, not in the standard library and not in a
-// nested package.
 priv fn is_project_file(file: str, dir: str, nested: Vec<str>) -> bool {
-    in_dir(file, dir) && !is_test_file(file) && !is_reserved(file, dir) && !in_any(file, nested)
+    in_dir(file, dir) && !is_test_file(file) && !is_reserved(file, dir) && !nested.any { n => in_dir(file, n) }
 }
 
-// Keep the function definitions of the project source. `nested` lists directories of nested packages.
 pub fn select_functions(defs: Vec<Def>, dir: str, nested: Vec<str>) -> Vec<Def> {
-    let out: Vec<Def> = []
-    for d in defs {
-        if d.kind == "fn" && is_project_file(d.file, dir, nested) {
-            out.push(d.clone())
-        }
-    }
-    out
+    defs.filter { d => d.kind == "fn" && is_project_file(d.file, dir, nested) }
 }
 
-// The directories that contain `file`, for example `a` and `a/b` for `a/b/c.blood`.
 priv fn ancestors(file: str) -> Vec<str> {
     let parts = file.split("/")
-    let out: Vec<str> = []
-    let dir = parts[0].clone()
-    for i in 1..parts.len() {
-        out.push(dir.clone())
-        dir.push("/")
-        dir.push(parts[i])
-    }
-    out
+    [std.text.join(parts.slice(0, i), "/") for i in 1..parts.len()]
 }
 
-// The ancestor directories of files, without duplicates. Used to find nested packages, also when a nested package
-// has its own `src` directory.
+priv fn first_occurrences(items: Vec<str>) -> Vec<str> {
+    [items[i].clone() for i in 0..items.len() if items.find_index { x => x == items[i] } == .Some(i)]
+}
+
+// Blood 0.0.25 has no flat_map, and `fold` borrows its accumulator, so a fold copies the list at each step.
 pub fn parent_dirs(defs: Vec<Def>) -> Vec<str> {
-    let out: Vec<str> = []
-    for d in defs {
-        for dir in ancestors(d.file) {
-            if !out.contains(dir) {
-                out.push(dir.clone())
-            }
-        }
-    }
-    out
+    let dirs: Vec<str> = []
+    for file in distinct_files(defs) { dirs.append_move(ancestors(file)) }
+    first_occurrences(dirs)
 }
 
-// The files of the definitions, without duplicates, in the order of the first appearance.
 pub fn distinct_files(defs: Vec<Def>) -> Vec<str> {
-    let out: Vec<str> = []
-    for d in defs {
-        if !out.contains(d.file) {
-            out.push(d.file.clone())
-        }
-    }
-    out
+    first_occurrences([d.file.clone() for d in defs])
 }

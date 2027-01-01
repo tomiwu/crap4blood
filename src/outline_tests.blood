@@ -39,6 +39,7 @@ test "source dir comes from the manifest" {
 test "source dir defaults to the package root" {
     assert source_dir("Package { name: \"x\" }\n") == "."
     assert source_dir("Package {\n    src: \"\"\n}\n") == "."
+    assert source_dir("Package {\n    src: lib\n}\n") == "."
 }
 
 test "recognizes test files" {
@@ -101,4 +102,14 @@ test "lists each file once" {
     defs.push(def("b", "src/a.blood", "fn", 1))
     defs.push(def("c", "src/b.blood", "fn", 1))
     assert distinct_files(defs) == ["src/b.blood", "src/a.blood"]
+}
+
+@budget(max_steps: 10000000)
+fn parent_dirs_in_budget(defs: Vec<Def>) -> Vec<str> {
+    parent_dirs(defs)
+}
+
+test "parent dirs do not copy the list for each definition" {
+    let defs = [def("f", "src/m${i % 20}/f.blood", "fn", 1) for i in 0..2000]
+    assert parent_dirs_in_budget(defs).len() == 21
 }
