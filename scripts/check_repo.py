@@ -396,6 +396,8 @@ def check_text(path, text):
         errors.extend(check_blood_rules(path, text))
         if not is_test and path != "src/main.blood" and EFFECTS.search(text):
             errors.append(f"{path}: side effects are allowed only in src/main.blood")
+        if path == "src/outline.blood" and re.search(r"\bSet\.new\s*\(", scan_blood(text)[0]):
+            errors.append(f"{path}: first occurrences must not use a mutable Set")
         if not is_test and '"PWD"' in text:
             errors.append(f"{path}: production code must not read the environment variable PWD")
         if not text.lstrip().startswith("namespace crap4blood") and not re.search(r"^namespace crap4blood\b", text, re.M):
