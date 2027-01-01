@@ -42,10 +42,11 @@ pub fn finish(r: Report) -> u8 needs { std.sys.Stdio } fails { CliError } {
     r.code
 }
 
-priv fn input_files(project: str, lcov: Option<str>, all: Vec<Def>) -> Vec<str> {
+priv fn input_files(project: str, lcov: Option<str>, config: Option<str>, all: Vec<Def>) -> Vec<str> {
     let files = ["$project/$f" for f in distinct_files(all)]
     files.push("$project/package.blood")
     if lcov is .Some(file) { files.push(file.clone()) }
+    if config is .Some(file) { files.push(file.clone()) }
     files
 }
 
@@ -57,17 +58,17 @@ priv fn project_hits(project: str, dir: str, lcov: Option<str>, rules: PathRules
     }
 }
 
-priv fn analyze_project(project: str, lcov: Option<str>, exclusions: Exclusions, threshold: f64, mode: Mode) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
-    let baseline = match mode { .Compare(_, file) => load_baseline(file, exclusions)?, _ => [] }
+priv fn analyze_project(project: str, config: Option<str>, p: Plan) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
+    let baseline = match p.mode { .Compare(_, file) => load_baseline(file, p.exclusions)?, _ => [] }
     let rules = path_rules(std.path.host_flavor())
     let dir = source_dir(read_text("$project/package.blood")?)
-    let hits = project_hits(project, dir, lcov, rules)?
+    let hits = project_hits(project, dir, p.lcov, rules)?
     let all = outline_defs(run_map(project, dir)?, rules)?
-    let rows = project_rows(project, dir, all, hits, rules, exclusions)?
-    match mode {
-        .Report(view) => finish(build_report(rows, threshold, view))?,
-        .Compare(view, _) => finish(build_comparison(rows, baseline, threshold, view)?)?,
-        .WriteBaseline(file) => { write_baseline(file, render_json(rows, threshold, Display {}), input_files(project, lcov, all))?; 0 },
+    let rows = project_rows(project, dir, all, hits, rules, p.exclusions)?
+    match p.mode {
+        .Report(view) => finish(build_report(rows, p.threshold, view))?,
+        .Compare(view, _) => finish(build_comparison(rows, baseline, p.threshold, view)?)?,
+        .WriteBaseline(file) => { write_baseline(file, render_json(rows, p.threshold, Display {}), input_files(project, p.lcov, config, all))?; 0 },
     }
 }
 
@@ -75,7 +76,10 @@ pub fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     match parse_args(args)? {
         .Help => { emit(usage_text())?; 0 },
         .Version => { emit(version_text())?; 0 },
-        .Run { project, lcov, threshold, mode, exclusions } => analyze_project(project, lcov, exclusions, threshold, mode)?,
+        .Run { project, config, settings, write_baseline } => {
+            let file = config_file(config, project)?
+            analyze_project(project, file, load_plan(file, settings, write_baseline)?)?
+        },
     }
 }
 

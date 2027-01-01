@@ -33,8 +33,8 @@ bash scripts/install-bloodwork.sh "$HOME/.local/bin"
 ## Usage
 
 ```sh
-crap4blood [PROJECT] [--lcov FILE] [--threshold N] [--format FORMAT] [--json] [--summary] [--top N] [--failed] [--sort KEY] [--exclude GLOB] [--exclude-fn PATTERN] [--baseline FILE]
-crap4blood [PROJECT] --write-baseline FILE [--lcov FILE] [--threshold N] [--exclude GLOB] [--exclude-fn PATTERN]
+crap4blood [PROJECT] [--lcov FILE] [--threshold N] [--format FORMAT] [--json] [--summary] [--top N] [--failed] [--sort KEY] [--exclude GLOB] [--exclude-fn PATTERN] [--baseline FILE] [--config FILE | --no-config]
+crap4blood [PROJECT] --write-baseline FILE [--lcov FILE] [--threshold N] [--exclude GLOB] [--exclude-fn PATTERN] [--config FILE | --no-config]
 crap4blood --help
 crap4blood --version
 ```
@@ -53,6 +53,8 @@ crap4blood --version
 - `--exclude-fn PATTERN` removes each function whose full name matches `PATTERN`. You can repeat this option.
 - `--write-baseline FILE` saves the scores of all analyzed functions in `FILE`. See [Baseline](#baseline).
 - `--baseline FILE` compares the scores with `FILE` and fails only on a regression.
+- `--config FILE` reads the options from `FILE` instead of `PROJECT/crap4blood.json`. See [Config file](#config-file).
+- `--no-config` reads no config file. `--no-config` with `--config` gives exit code 2.
 - Unknown options and extra arguments give exit code 2.
 - The command runs `blood map SRC --outline --json` in `PROJECT`. `SRC` is the `src` field of `package.blood`. Without this field, `SRC` is the package root. Test files, the standard library and nested packages are not analyzed.
 
@@ -81,7 +83,7 @@ The table goes to stdout. By default, it lists the highest CRAP score first. Err
 | `github` | One GitHub Actions annotation for each failing function. See [GitHub annotations](#github-annotations). |
 | `sarif` | One SARIF 2.1.0 object for code scanning. See [SARIF output](#sarif-output). |
 
-The values are case-sensitive. If you repeat `--format`, the last value wins. All formats use the exclusions and the display options.
+The values are case-sensitive. If you repeat `--format`, the last value wins. All formats use the exclusions and the display options. The config key `format` has the same values.
 
 Paths in all formats are relative to `PROJECT` and use `/`. GitHub needs paths relative to the repository root. In CI, run the command in the repository root and give the repository root as `PROJECT`. If the package is in a subdirectory, GitHub cannot connect an annotation or a SARIF result to its file.
 
@@ -253,8 +255,8 @@ crap4blood . --lcov coverage.info --baseline crap-baseline.json
 
 - It writes the same bytes as `--json`, writes nothing to stdout and returns 0, also when functions are at or above the threshold.
 - It replaces an existing `FILE`, but only after the analysis succeeds. It does not create directories.
-- It does not replace `package.blood`, the `--lcov` file or an analyzed source file. This gives exit code 2.
-- You can use it only with `PROJECT`, `--lcov`, `--threshold`, `--exclude` and `--exclude-fn`.
+- It does not replace `package.blood`, the LCOV file, the config file of this run or an analyzed source file. This gives exit code 2.
+- You can use it only with `PROJECT`, `--lcov`, `--threshold`, `--exclude`, `--exclude-fn`, `--config` and `--no-config`.
 
 `--baseline FILE`:
 
@@ -291,6 +293,42 @@ The last line is `PASS 0 regressions` when there is no regression. The other for
 
 The display options apply to the functions that are not `UNCHANGED`. `--failed` shows only regressions. The display options do not hide removed functions.
 
+### Config file
+
+The command reads `PROJECT/crap4blood.json` when this file exists. It does not search other directories. `--config FILE` reads only `FILE`, and a missing `FILE` gives exit code 2. `--help` and `--version` read no config file.
+
+```json
+{
+  "threshold": 6,
+  "format": "table",
+  "summary": false,
+  "top": 20,
+  "failed": false,
+  "sort": "crap",
+  "exclude": ["src/generated/**"],
+  "exclude_fn": ["sample.Counter.*"],
+  "lcov": "coverage.info",
+  "baseline": "crap4blood-baseline.json"
+}
+```
+
+- Every key is optional. Each key has the same rules as the option with the same name. `exclude` and `exclude_fn` are lists for `--exclude` and `--exclude-fn`. There is no key for `--write-baseline`.
+- The file is strict JSON in UTF-8, with an optional byte order mark. Comments, trailing commas, `null`, unknown keys, duplicate keys and invalid values give exit code 2, also when the command line replaces the value. The command checks the file before it runs bloodwork.
+- A relative `lcov` or `baseline` path in the file is relative to the directory of the file.
+
+An option on the command line replaces the value of its key. One or more `--exclude` options replace the complete `exclude` list, and `--exclude-fn` replaces `exclude_fn` in the same way. `--json` also replaces `format`. No option sets `summary` or `failed` to `false`. Use `--no-config` or a different `--config` file instead.
+
+Some options also ignore other keys:
+
+| Option | Ignored keys |
+|---|---|
+| `--summary` | `top`, `failed` and `sort`. Also `format` when it is `github` or `sarif`. |
+| `--top`, `--failed` or `--sort` | `summary` |
+| `--format github` or `--format sarif` | `summary` |
+| `--write-baseline` | `format`, `summary`, `top`, `failed`, `sort` and `baseline` |
+
+Each other conflict, for example `summary` and `top` in the same file, gives exit code 2.
+
 ### Exit codes
 
 All output formats and all summaries give the same exit code for the same input.
@@ -299,7 +337,7 @@ All output formats and all summaries give the same exit code for the same input.
 |---|---|
 | 0 | Every analyzed function that is not excluded has a score below the threshold (default 6). With `--baseline`: no regression. With `--write-baseline`: the file is written. |
 | 1 | One or more of these functions have a score at or above the threshold, also when a display option hides them. With `--baseline`: one or more regressions. |
-| 2 | Invalid input, an unknown format, an invalid or missing option value, a conflict of options or a tool error, for example malformed LCOV or JSON, an invalid baseline, no function found, or every function excluded. |
+| 2 | Invalid input, an unknown format, an invalid or missing option value, a conflict of options or a tool error, for example malformed LCOV or JSON, an invalid baseline, a missing `--config` file, an invalid config file, no function found, or every function excluded. |
 
 A function without coverage data has coverage 0. If the source range of a function cannot be found, the command stops with exit code 2.
 

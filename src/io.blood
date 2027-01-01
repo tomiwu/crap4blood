@@ -44,6 +44,24 @@ priv fn load_defs(project: str, dir: str, all: Vec<Def>) -> Vec<Def> needs { std
     select_functions(all, dir, nested)
 }
 
+priv fn config_file(source: ConfigSource, project: str) -> Option<str> needs { std.sys.Fs } fails { CliError } {
+    let found = "$project/crap4blood.json"
+    match source {
+        .Project => if path_exists(found)? { .Some(found) } else { .None },
+        .File(file) => .Some(file.clone()),
+        .Disabled => .None,
+    }
+}
+
+priv fn load_plan(file: Option<str>, cli: Settings, write_baseline: Option<str>) -> Plan needs { std.sys.Fs } fails { CliError } {
+    let name = file ?? ""
+    let text = if file.is_some() { read_text(name)? } else { "{}" }
+    try { plan(cli, write_baseline, parse_config(text, name, std.path.host_flavor())?)? } catch {
+        SettingError { message } => fail CliError { message: "invalid config $name: $message" },
+        e => fail CliError { message: "invalid config $name: ${e.format()}" },
+    }
+}
+
 priv fn load_baseline(file: str, exclusions: Exclusions) -> Vec<Scored> needs { std.sys.Fs } fails { CliError } {
     let text = read_text(file)?
     let rows = try { parse_baseline(text)? } catch { BaselineError { reason } => fail CliError { message: "invalid baseline $file: $reason" } }

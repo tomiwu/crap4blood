@@ -1,0 +1,11 @@
+{
+  "threshold": 20.5,
+  "format": "json",
+  "summary": false,
+  "top": 2,
+  "failed": false,
+  "sort": "name",
+  "exclude": ["src/generated/**"],
+  "exclude_fn": ["sample.Counter.*"],
+  "lcov": "coverage.lcov"
+}

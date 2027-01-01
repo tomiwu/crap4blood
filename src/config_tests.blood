@@ -1,0 +1,122 @@
+namespace crap4blood
+
+fn config_of(text: str) -> Settings fails { SettingError, std.json.Bad } {
+    parse_config(text, "/c/crap4blood.json", .Posix)?
+}
+
+fn config_error(text: str) -> str {
+    try { let _ = config_of(text)?; "" } catch { SettingError { message } => message.clone(), e => e.format() }
+}
+
+fn every_key() -> str {
+    "{\"threshold\":7.5,\"format\":\"json\",\"summary\":true,\"top\":20,\"failed\":true,\"sort\":\"name\",\"exclude\":[\"./src/gen/**\",\"a.blood\"],\"exclude_fn\":[\"p.S.*\"],\"lcov\":\"c.info\",\"baseline\":\"b.json\"}"
+}
+
+test "a config can have every key" {
+    assert config_of(every_key())? == Settings {
+        lcov: .Some("/c/c.info"),
+        threshold: .Some(7.5),
+        format: .Some(.Json),
+        summary: true,
+        top: .Some(20),
+        failed: true,
+        sort: .Some(.Name),
+        exclusions: Exclusions { globs: ["src/gen/**", "a.blood"], names: ["p.S.*"] },
+        baseline: .Some("/c/b.json"),
+    }
+}
+
+test "an empty config and false values are the same as no config" {
+    for text in ["{}", "\u{feff}{}", " {\r\n}\r\n", "{\"summary\":false,\"failed\":false,\"exclude\":[],\"exclude_fn\":[]}"] {
+        assert config_of(text)? == Settings {}
+    }
+}
+
+test "a config accepts a byte order mark and CRLF" {
+    assert config_of("\u{feff}${every_key().replace(",", ",\r\n")}\r\n")? == config_of(every_key())?
+}
+
+test "a config accepts each format, each sort key and the largest top value" {
+    assert [config_of("{\"format\":\"$f\"}")?.format for f in ["table", "json", "markdown", "github", "sarif"]] == [.Some(f) for f in all_formats()]
+    let keys: Vec<Option<SortKey>> = [.Some(.Crap), .Some(.File), .Some(.Coverage), .Some(.Cc), .Some(.Name)]
+    assert [config_of("{\"sort\":\"$k\"}")?.sort for k in ["crap", "file", "coverage", "cc", "name"]] == keys
+    assert config_of("{\"top\":18446744073709551615}")?.top == .Some(std.u64.MAX)
+    assert config_of("{\"threshold\":6}")?.threshold == .Some(6.0)
+}
+
+test "a config error names an unknown, duplicate or null key" {
+    for key in ["json", "Threshold", "exclude-fn", "write_baseline"] {
+        assert config_error("{\"$key\":1}").contains("`$key`: expected a known field")
+    }
+    let text = every_key()
+    for (key, value) in [("threshold", "7.5"), ("format", "\"json\""), ("summary", "true"), ("top", "20"), ("failed", "true"), ("sort", "\"name\""), ("lcov", "\"c.info\""), ("baseline", "\"b.json\"")] {
+        assert config_error("{\"$key\":null}") == "$key must not be null"
+        assert config_error("{\"$key\":$value,\"$key\":$value}").contains("`$key`: expected a unique field")
+        assert config_error(text.replace("\"$key\":$value", "\"$key\":{}")).contains("`$key`")
+        assert config_error(text.replace("\"$key\":$value", "\"$key\":[$value]")).contains("`$key`")
+    }
+    for key in ["exclude", "exclude_fn"] {
+        assert config_error("{\"$key\":null}") == "$key must not be null"
+        for bad in ["\"a\"", "{}", "[1]", "[null]", "[[\"a\"]]"] {
+            assert config_error("{\"$key\":$bad}").contains("`$key`")
+        }
+    }
+}
+
+test "a config rejects wrong types of scalar keys" {
+    let bads: Vec<(str, Vec<str>)> = [
+        ("threshold", ["\"6\"", "true"]),
+        ("top", ["\"1\"", "true"]),
+        ("format", ["1", "true"]),
+        ("sort", ["1", "true"]),
+        ("summary", ["0", "\"true\""]),
+        ("failed", ["1", "\"false\""]),
+        ("lcov", ["1", "false"]),
+        ("baseline", ["1", "false"]),
+    ]
+    for (key, values) in bads {
+        for value in values {
+            assert config_error("{\"$key\":$value}").contains("`$key`")
+        }
+    }
+}
+
+test "a config value obeys the rules of its option" {
+    for bad in ["0", "-1", "0.0", "1e999", "1e-999"] {
+        assert config_error("{\"threshold\":$bad}") == "threshold needs a positive finite number, not: $bad"
+    }
+    for bad in ["0", "-1", "-0", "1.5", "1.0", "1e2", "18446744073709551616"] {
+        assert config_error("{\"top\":$bad}") == "top needs an integer from 1 to 18446744073709551615, not: $bad"
+    }
+    for bad in ["", "JSON", "xml"] {
+        assert config_error("{\"format\":\"$bad\"}") == "format needs table, json, markdown, github or sarif, not: $bad"
+        assert config_error("{\"sort\":\"$bad\"}") == "sort needs crap, file, coverage, cc or name, not: $bad"
+    }
+    for bad in ["", "./", "/src/a.blood", "src/", "src/../a.blood"] {
+        assert config_error("{\"exclude\":[\"ok\",\"$bad\"]}") == "exclude needs a relative file glob without .., not: $bad"
+    }
+    assert config_error("{\"exclude_fn\":[\"ok\",\"\"]}") == "exclude_fn needs a pattern that is not empty"
+    for key in ["lcov", "baseline"] {
+        assert config_error("{\"$key\":\"\"}") == "$key needs a file name that is not empty"
+    }
+}
+
+test "a config is one strict JSON object" {
+    assert null_key(.Null).is_none()
+    for bad in ["", "[]", "null", "6", "\"a\"", "{", "{} {}", "{\"top\":1,}", "{\"exclude\":[\"a\",]}", "{/* c */}", "// c\n{}", "{top:1}", "{'top':1}", "{\"top\":01}"] {
+        assert !config_error(bad).is_empty()
+    }
+}
+
+fn lcov_from(file: str, lcov: str, flavor: std.path.PathFlavor) -> str fails { SettingError, std.json.Bad } {
+    parse_config("{\"lcov\":\"${lcov.replace("\\", "\\\\")}\"}", file, flavor)?.lcov ?? "none"
+}
+
+test "a relative config path starts at the directory of the config file" {
+    for (file, lcov, want) in [("/a/c.json", "x", "/a/x"), ("c.json", "d/x", "d/x"), ("./c.json", "x", "./x"), ("d/c.json", "../x", "d/../x"), ("d/c.json", "/b/x", "/b/x"), ("/c.json", "x", "/x")] {
+        assert lcov_from(file, lcov, .Posix)? == want
+    }
+    for (file, lcov, want) in [("C:\\a\\c.json", "x", "C:\\a\\x"), ("c.json", "d\\x", "d\\x"), ("d/c.json", "..\\x", "d\\..\\x"), ("C:\\a\\c.json", "D:\\x", "D:\\x"), ("C:\\a\\c.json", "D:/x", "D:/x"), ("C:\\a\\c.json", "\\\\s\\t\\x", "\\\\s\\t\\x")] {
+        assert lcov_from(file, lcov, .Windows)? == want
+    }
+}

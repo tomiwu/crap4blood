@@ -10,17 +10,19 @@ Blood project
 ```
 
 1. `src/cli.blood` parses the arguments.
-2. `src/io.blood` reads the files and runs the external commands.
-3. `src/outline.blood` reads the functions and their complexity.
-4. `src/exclude.blood` checks the path globs of `--exclude`. It removes the functions that match these globs or the patterns of `--exclude-fn`.
-5. `src/lcov.blood` reads the coverage data.
-6. `src/ranges.blood` finds the line range of each function and calculates its coverage.
-7. `src/score.blood` calculates the CRAP score.
-8. `src/report.blood` selects and sorts the displayed functions. It makes the table, the JSON report and the summary, and it selects the module for the other formats.
-9. `src/markdown.blood` makes the Markdown table and the Markdown summary. `src/github.blood` makes the GitHub annotations. `src/sarif.blood` makes the SARIF report.
-10. `src/baseline.blood` reads and checks the file of `--baseline`. This occurs before the coverage is measured.
-11. `src/comparison.blood` compares the scores with the baseline, finds the regressions and makes the comparison reports. `--write-baseline` writes the JSON report of `src/report.blood` to a file through `src/io.blood`.
-12. `src/main.blood` composes these steps, writes the report through `src/io.blood` and returns the exit code.
+2. `src/config.blood` reads the JSON of `PROJECT/crap4blood.json` or of `--config FILE`. It makes a relative path relative to the directory of this file.
+3. `src/settings.blood` has the rules for the values of the options and of the config keys. It combines the command line, the config and the defaults into one plan, and it finds conflicts. This occurs before the coverage is measured.
+4. `src/io.blood` reads the files and runs the external commands.
+5. `src/outline.blood` reads the functions and their complexity.
+6. `src/exclude.blood` checks the path globs of `--exclude`. It removes the functions that match these globs or the patterns of `--exclude-fn`.
+7. `src/lcov.blood` reads the coverage data.
+8. `src/ranges.blood` finds the line range of each function and calculates its coverage.
+9. `src/score.blood` calculates the CRAP score.
+10. `src/report.blood` selects and sorts the displayed functions. It makes the table, the JSON report and the summary, and it selects the module for the other formats.
+11. `src/markdown.blood` makes the Markdown table and the Markdown summary. `src/github.blood` makes the GitHub annotations. `src/sarif.blood` makes the SARIF report.
+12. `src/baseline.blood` reads and checks the file of `--baseline`. This occurs before the coverage is measured.
+13. `src/comparison.blood` compares the scores with the baseline, finds the regressions and makes the comparison reports. `--write-baseline` writes the JSON report of `src/report.blood` to a file through `src/io.blood`.
+14. `src/main.blood` composes these steps, writes the report through `src/io.blood` and returns the exit code.
 
 Only `src/io.blood` and `src/main.blood` have side effects. The other modules are pure.
 

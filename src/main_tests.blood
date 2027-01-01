@@ -459,3 +459,52 @@ test "the comparison rejects a function that the analysis has twice" {
     let r = try build_comparison(rows, [], 6.0, .Summary(.Table))
     assert r is .Err(e) && e.message == "the analysis has the function p.f in a more than once"
 }
+
+fn setup_config(text: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    setup_uncovered()?
+    std.sys.Fs.make_dir_all("/c")?
+    std.sys.write_text("/c/own.json", text)?
+    std.sys.write_text("/p/crap4blood.json", "{\"lcov\":\"../c.info\",\"threshold\":20.5}")?
+}
+
+test "dispatch reads the config of the project, another config or no config" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(0, outline_json()) } {
+        setup_config("{\"lcov\":\"/c.info\",\"format\":\"github\"}")?
+        assert dispatch(["/p"])? == 0
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("PASS 2 functions")
+        assert dispatch(["/p", "--threshold", "20"])? == 1
+        assert dispatch(["/p", "--config", "/c/own.json"])? == 1
+        assert std.sys.Stdio.Capture.stdout_text()?.ends_with("title=CRAP::p.g has CRAP 20.00, threshold 6.00\n")
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        assert dispatch(["/p", "--no-config"])? == 0
+        assert std.sys.Stdio.Capture.stderr_text()? == "bw out\nbw err\n"
+    }
+}
+
+test "a bad config stops before bloodwork and names the file" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(0, outline_json()) } {
+        setup_config("{\"summary\":true,\"top\":1}")?
+        assert message_from(["/p", "--config", "/c/none.json"]) == "cannot read /c/none.json"
+        assert message_from(["/p", "--config", "/c/own.json"]) == "invalid config /c/own.json: --summary cannot be used with --top, --failed or --sort"
+        std.sys.write_text("/p/crap4blood.json", "{\"top\":0}")?
+        assert message_from(["/p", "--top", "1"]).starts_with("invalid config /p/crap4blood.json: top needs an integer")
+        std.sys.write_text("/p/crap4blood.json", "{\"bogus\":0}")?
+        assert message_from(["/p"]).starts_with("invalid config /p/crap4blood.json: field `bogus`")
+        assert dispatch(["/p", "--help"])? == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == usage_text()
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "--write-baseline does not replace the config that the run reads" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(0, outline_json()) } {
+        setup_config("{\"baseline\":\"/none.json\",\"summary\":true,\"top\":1}")?
+        for (source, file) in [("/p/crap4blood.json", "/p/src/../crap4blood.json"), ("/c/own.json", "/c/own.json")] {
+            let before = std.sys.Fs.read_text(file)?
+            assert message_from(["/p", "--config", source.clone(), "--write-baseline", file.clone()]) == "--write-baseline must not replace the input file $file"
+            assert std.sys.Fs.read_text(file)? == before
+        }
+        assert dispatch(["/p", "--config", "/c/own.json", "--write-baseline", "/p/crap4blood.json"])? == 0
+        assert std.sys.Fs.read_text("/p/crap4blood.json")?.starts_with("{\"threshold\":6.0,")
+    }
+}

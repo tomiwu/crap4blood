@@ -1,0 +1,147 @@
+namespace crap4blood
+
+@derive(Show)
+pub struct SettingError {
+    message: str
+}
+
+@derive(Eq, Show)
+pub enum Mode {
+    Report(View)
+    Compare(View, str)
+    WriteBaseline(str)
+}
+
+@derive(Eq, Show)
+pub struct Settings {
+    lcov: Option<str> = .None
+    threshold: Option<f64> = .None
+    format: Option<Format> = .None
+    summary: bool = false
+    top: Option<u64> = .None
+    failed: bool = false
+    sort: Option<SortKey> = .None
+    exclusions: Exclusions = Exclusions {}
+    baseline: Option<str> = .None
+}
+
+@derive(Eq, Show)
+pub struct Plan {
+    lcov: Option<str>
+    threshold: f64
+    mode: Mode
+    exclusions: Exclusions
+}
+
+pub fn threshold_value(name: str, text: str) -> f64 fails { SettingError } {
+    parse_threshold(text) ?? fail SettingError { message: "$name needs a positive finite number, not: $text" }
+}
+
+pub fn top_value(name: str, text: str) -> u64 fails { SettingError } {
+    let parsed: Option<u64> = try std.num.parse_u64(text)
+    match parsed {
+        .Some(n) if n > 0 && !text.starts_with("+") => n,
+        _ => fail SettingError { message: "$name needs an integer from 1 to ${std.u64.MAX}, not: $text" },
+    }
+}
+
+pub fn format_value(name: str, text: str) -> Format fails { SettingError } {
+    let formats: Vec<(str, Format)> = [("table", .Table), ("json", .Json), ("markdown", .Markdown), ("github", .Github), ("sarif", .Sarif)]
+    [f.1 for f in formats if f.0 == text].get_cloned(0) ?? fail SettingError { message: "$name needs table, json, markdown, github or sarif, not: $text" }
+}
+
+pub fn sort_value(name: str, text: str) -> SortKey fails { SettingError } {
+    let keys: Vec<(str, SortKey)> = [("crap", .Crap), ("file", .File), ("coverage", .Coverage), ("cc", .Cc), ("name", .Name)]
+    [key.1 for key in keys if key.0 == text].get_cloned(0) ?? fail SettingError { message: "$name needs crap, file, coverage, cc or name, not: $text" }
+}
+
+pub fn glob_value(name: str, text: str) -> str fails { SettingError } {
+    path_glob(text, path_rules(std.path.host_flavor())) ?? fail SettingError { message: "$name needs a relative file glob without .., not: $text" }
+}
+
+pub fn pattern_value(name: str, text: str) -> str fails { SettingError } {
+    if text.is_empty() { fail SettingError { message: "$name needs a pattern that is not empty" } }
+    text.clone()
+}
+
+pub fn file_value(name: str, text: str) -> str fails { SettingError } {
+    if text.is_empty() { fail SettingError { message: "$name needs a file name that is not empty" } }
+    text.clone()
+}
+
+priv fn summary_format(format: Format) -> SummaryFormat fails { SettingError } {
+    match format {
+        .Table => .Table,
+        .Json => .Json,
+        .Markdown => .Markdown,
+        .Github | .Sarif => fail SettingError { message: "--summary cannot be used with --format github or --format sarif" },
+    }
+}
+
+priv fn has_display(s: Settings) -> bool {
+    s.top.is_some() || s.failed || s.sort.is_some()
+}
+
+priv fn selected_view(s: Settings) -> View fails { SettingError } {
+    let format = s.format ?? .Table
+    if !s.summary {
+        return .Full(format, Display { filter: if s.failed { .Failed } else { .All }, sort: s.sort ?? .Crap, top: s.top })
+    }
+    if has_display(s) { fail SettingError { message: "--summary cannot be used with --top, --failed or --sort" } }
+    .Summary(summary_format(format)?)
+}
+
+priv fn has_output(s: Settings) -> bool {
+    s.summary || s.format.is_some() || has_display(s) || s.baseline.is_some()
+}
+
+priv fn selected_mode(s: Settings, write_baseline: Option<str>) -> Mode fails { SettingError } {
+    match (write_baseline, s.baseline) {
+        (.Some(_), _) if has_output(s) => fail SettingError { message: "--write-baseline can be used only with PROJECT, --lcov, --threshold, --exclude, --exclude-fn, --config and --no-config" },
+        (.Some(file), _) => .WriteBaseline(file.clone()),
+        (.None, .Some(file)) => .Compare(selected_view(s)?, file.clone()),
+        (.None, .None) => .Report(selected_view(s)?),
+    }
+}
+
+priv fn is_annotation(format: Format) -> bool {
+    format == .Github || format == .Sarif
+}
+
+priv fn compatible(move config: Settings, cli: Settings, write_baseline: Option<str>) -> Settings {
+    if write_baseline.is_some() {
+        return Settings { lcov: config.lcov, threshold: config.threshold, exclusions: config.exclusions.clone() }
+    }
+    if cli.summary {
+        return Settings { format: config.format.filter({ f => !is_annotation(f) }), top: .None, failed: false, sort: .None, ..config }
+    }
+    Settings { summary: config.summary && !has_display(cli) && !cli.format.map_or(false, { move f => is_annotation(f) }), ..config }
+}
+
+priv fn first_given<T: std.Clone>(cli: Option<T>, config: Option<T>) -> Option<T> {
+    match cli { .Some(_) => cli.clone(), .None => config.clone() }
+}
+
+priv fn first_list(cli: Vec<str>, config: Vec<str>) -> Vec<str> {
+    if cli.is_empty() { config.clone() } else { cli.clone() }
+}
+
+priv fn merged(cli: Settings, config: Settings) -> Settings {
+    Settings {
+        lcov: first_given(cli.lcov, config.lcov),
+        threshold: first_given(cli.threshold, config.threshold),
+        format: first_given(cli.format, config.format),
+        summary: cli.summary || config.summary,
+        top: first_given(cli.top, config.top),
+        failed: cli.failed || config.failed,
+        sort: first_given(cli.sort, config.sort),
+        exclusions: Exclusions { globs: first_list(cli.exclusions.globs, config.exclusions.globs), names: first_list(cli.exclusions.names, config.exclusions.names) },
+        baseline: first_given(cli.baseline, config.baseline),
+    }
+}
+
+pub fn plan(cli: Settings, write_baseline: Option<str>, move config: Settings) -> Plan fails { SettingError } {
+    let s = merged(cli, compatible(move config, cli, write_baseline))
+    let mode = selected_mode(s, write_baseline)?
+    Plan { lcov: s.lcov, threshold: s.threshold ?? default_threshold(), mode, exclusions: s.exclusions }
+}

@@ -22,14 +22,10 @@ Tools:
 | Coverage input | bloodwork by default, or any LCOV file | LCOV | LCOV | Runs cargo-llvm-cov, or a coverage JSON file | Instrumented tests | Scala `-coverage-out` data |
 | Missing coverage | Coverage 0 | pessimistic (0), optimistic (100) or skip | Same three policies | Not documented | Not documented | Not documented |
 | File and function selection | One package; excludes tests, `std/` and nested packages; `--exclude`, `--exclude-fn` (repeatable) | `--path`, `--exclude`, `--include-tests`, workspaces, `-p` | `--src` (repeatable), `--exclude`, `.gitignore` | `--package`, `--exclude-path`, `--include-test-targets` | `--exclude-path`, `--exclude-fn`, `#[allow(crappy)]` | `--tasty` and `--coverage` (repeatable) |
-| Config file | No | `.cargo-crap.toml` | `crap.toml`, with presets, per-path thresholds and saved views | No | No | No |
+| Config file | `crap4blood.json` in the project, `--config`, `--no-config`; the command line wins | `.cargo-crap.toml` | `crap.toml`, with presets, per-path thresholds and saved views | No | No | No |
 | Baseline or diff mode | `--write-baseline`, `--baseline`; fails only on a regression | `--baseline`, `--fail-regression`, `--base`, `--fail-changed` | `--baseline`, `--delta-gate` | No | No | No |
 | CI integration | Required `crap` job in GitHub Actions; exit code gate; annotations, job summary and SARIF output | GitHub Action, PR comment bot, badge, SARIF | Composite scorecard action, SARIF upload | CI on three operating systems | Exit code gate | GitHub Actions example, self-check |
 
 ## Missing features
 
-Each item below is a candidate for later work. None is implemented by this comparison.
-
-| Candidate | In these tools |
-|---|---|
-| Config file for the threshold and other options | cargo-crap, crap4rs |
+There is no open candidate from this comparison.

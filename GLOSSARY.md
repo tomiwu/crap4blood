@@ -14,5 +14,6 @@
 | Threshold | The score at which a unit fails. Default: 6. |
 | Baseline | A JSON file with the saved scores of all functions. `--write-baseline` writes it. |
 | Regression | In baseline mode: a function at or above the threshold that is new or has a higher score than in the baseline. |
+| Config file | A JSON file with values for the command-line options. Default: `PROJECT/crap4blood.json`. |
 | Self-check | The CRAP gate of this repository. `scripts/self-crap.sh` builds crap4blood and runs it on this repository. |
 | Sandcastle | The local loop that implements GitHub issues in containers. |
