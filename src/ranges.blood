@@ -253,28 +253,23 @@ priv fn fn_found(tokens: Vec<Token>, i: u64) -> Option<Found> fails { RangeError
 
 // `blood map` lists an `impl` or `trait` block as one definition, so its functions are not units.
 priv fn block_after(tokens: Vec<Token>, i: u64) -> u64 fails { RangeError } {
-    for j in i + 1..tokens.len() {
-        if tokens[j].text == "{" {
-            return close_index(tokens, j)? + 1
-        }
-    }
-    i + 1
+    let .Some(n) = tokens[i + 1..tokens.len()].find_index { t => t.text == "{" } else { return i + 1 }
+    close_index(tokens, i + 1 + n)? + 1
 }
 
 priv fn find_functions(tokens: Vec<Token>) -> Vec<Found> fails { RangeError } {
-    let found: Vec<Found> = []
-    let i: u64 = 0
-    while i < tokens.len() {
-        if tokens[i].text is "impl" | "trait" {
-            i = block_after(tokens, i)?
-        } else {
-            if fn_found(tokens, i)? is .Some(f) {
-                found.push(f)
-            }
-            i += 1
+    loop (i: u64 = 0, found: Vec<Found> = []) {
+        if i >= tokens.len() {
+            break found
         }
+        if tokens[i].text is "impl" | "trait" {
+            continue(block_after(tokens, i)?, found)
+        }
+        if fn_found(tokens, i)? is .Some(f) {
+            found.push(f)
+        }
+        continue(i + 1, found)
     }
-    found
 }
 
 pub fn find_ranges(tokens: Vec<Token>) -> Vec<FnRange> fails { RangeError } {
@@ -295,13 +290,11 @@ pub fn find_range(name: str, ranges: Vec<FnRange>) -> FnRange fails { RangeError
     let matches = ranges.filter { r => ".$name".ends_with(".${r.name}") }
     let longest = matches.fold(0u64) { acc, r => std.num.max(acc, r.name.len()) }
     let found = matches.filter { r => r.name.len() == longest }
-    if found.is_empty() {
-        fail RangeError.NotFound { name: name.clone() }
+    match found.len() {
+        0 => fail RangeError.NotFound { name: name.clone() },
+        1 => found[0].clone(),
+        _ => fail RangeError.Ambiguous { name: name.clone() },
     }
-    if found.len() > 1 {
-        fail RangeError.Ambiguous { name: name.clone() }
-    }
-    found[0].clone()
 }
 
 priv fn owns_line(r: FnRange, line: u64) -> bool {
@@ -309,15 +302,12 @@ priv fn owns_line(r: FnRange, line: u64) -> bool {
 }
 
 pub fn function_cov(hits: Vec<Hit>, file: str, r: FnRange) -> Cov {
-    let measured: Set<u64> = Set.new()
-    let covered: Set<u64> = Set.new()
-    for h in (hits.filter { h => h.file == file && owns_line(r, h.line) }) {
-        measured.insert(h.line)
-        if h.hits > 0 {
-            covered.insert(h.line)
-        }
+    let own = hits.filter { h => h.file == file && owns_line(r, h.line) }
+    let measured = [line for line in r.start..=r.end if own.any { h => h.line == line }]
+    Cov {
+        covered: measured.count { line => own.any { h => h.line == line && h.hits > 0 } },
+        measured: measured.len(),
     }
-    Cov { covered: covered.len(), measured: measured.len() }
 }
 
 // Line coverage from 0 to 1. A function without measured lines has coverage 0.
