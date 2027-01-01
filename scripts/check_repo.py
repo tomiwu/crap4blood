@@ -17,7 +17,6 @@ SECRET_PATTERNS = [
 ]
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 ALLOWED_EMAIL = re.compile(r"@(?:example\.(?:com|org|invalid)|users\.noreply\.github\.com)$|@localhost$")
-PWD_READ = re.compile(r"\"PWD\"")
 EFFECTS = re.compile(r"\bstd\.sys\.(?:Fs|Process|Stdio|Env)\b|\bstd\.os\.")
 
 
@@ -101,6 +100,21 @@ def check_fixtures(e2e_text, files):
     return errors
 
 
+ENV_SET = re.compile(r'Env\.Test\.set\("([^"]+)"')
+
+
+def check_env_sets(sources):
+    """A unit test that sets an environment variable that production code does not read cannot fail."""
+    tests = {path: text for path, text in sources.items() if path.endswith("_tests.blood")}
+    prod = "".join(text for path, text in sources.items() if path not in tests)
+    errors = []
+    for path, text in sorted(tests.items()):
+        for name in sorted(set(ENV_SET.findall(text))):
+            if f'Env.var("{name}")' not in prod:
+                errors.append(f"{path}: a test sets the environment variable {name}, but src/ does not read it")
+    return errors
+
+
 def check_text(path, text):
     errors = []
     name = Path(path).name
@@ -119,7 +133,7 @@ def check_text(path, text):
         is_test = base.endswith("_tests.blood")
         if not is_test and path != "src/main.blood" and EFFECTS.search(text):
             errors.append(f"{path}: side effects are allowed only in src/main.blood")
-        if not is_test and PWD_READ.search(text):
+        if not is_test and '"PWD"' in text:
             errors.append(f"{path}: production code must not read the environment variable PWD")
         if not text.lstrip().startswith("namespace crap4blood") and not re.search(r"^namespace crap4blood\b", text, re.M):
             errors.append(f"{path}: missing namespace crap4blood")
@@ -151,6 +165,8 @@ def main():
     if ci.is_file() and precommit.is_file():
         names = {Path(f).name for f in files if re.fullmatch(r"scripts/e2e[\w-]*\.sh", f)}
         errors.extend(check_e2e_wiring(names, precommit.read_text(encoding="utf-8"), ci.read_text(encoding="utf-8")))
+    blood = {f: (ROOT / f).read_text(encoding="utf-8") for f in files if f.startswith("src/") and f.endswith(".blood")}
+    errors.extend(check_env_sets(blood))
     for raw in sorted(set(out.split(b"\0"))):
         if not raw:
             continue

@@ -50,9 +50,8 @@ def main(binary):
         other = work / "other"
         other.mkdir()
         for label, pwd in [("absent", None), ("empty", ""), ("another directory", other), ("correct", sample)]:
-            for lcov in ["relative.lcov", "absolute.lcov"]:
-                arg = sample / lcov if lcov.startswith("abs") else lcov
-                expect(f"PWD {label}, {lcov}", start(binary, ["--lcov", arg], sample, pwd), expected)
+            for lcov in ["relative.lcov", sample / "absolute.lcov"]:
+                expect(f"PWD {label}, {lcov}", start(binary, ["--lcov", lcov], sample, pwd), expected)
         # Without PWD: the default project, a relative project path and an absolute project path.
         expect("no PWD, relative project", start(binary, ["sample", "--lcov", "sample/relative.lcov"], work, None), expected)
         expect("no PWD, absolute project", start(binary, [sample, "--lcov", sample / "absolute.lcov"], work, None), expected)

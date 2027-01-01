@@ -217,31 +217,12 @@ test "dispatch needs a manifest" {
     }
 }
 
-test "dispatch does not read PWD" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Process.Test } {
-        setup_project()?
-        std.sys.write_text("/p/abs.info", "SF:/p/src/a.blood\nDA:3,1\nend_of_record\n")?
-        for pwd in ["/other", ""] {
-            std.sys.Env.Test.set("PWD", pwd)
-            let r = try dispatch(["/p", "--lcov", "/p/abs.info"])
-            assert r is .Err(e) && e.message.starts_with("invalid outline JSON")
-        }
-        assert std.sys.Env.var("PWD") == .Some("")
-    }
-}
-
 test "working_dir_text returns the directory or an error" {
     let ok: Result<str, std.sys.IoError> = .Ok("/work")
     assert working_dir_text(ok)? == "/work"
     let bad: Result<str, std.sys.IoError> = .Err(std.sys.io(.NotFound, "."))
     let e = try working_dir_text(bad)
     assert e is .Err(m) && m.message == "cannot get the working directory"
-}
-
-test "working_dir gives the directory of the file system" {
-    provide { std.sys.MemFs } {
-        assert working_dir()? == "."
-    }
 }
 
 test "run_main prints the error to stderr and returns 2" {
