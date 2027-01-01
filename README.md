@@ -33,7 +33,7 @@ bash scripts/install-bloodwork.sh "$HOME/.local/bin"
 ## Usage
 
 ```sh
-crap4blood [PROJECT] [--lcov FILE] [--threshold N] [--json]
+crap4blood [PROJECT] [--lcov FILE] [--threshold N] [--json] [--summary]
 crap4blood --help
 crap4blood --version
 ```
@@ -43,6 +43,7 @@ crap4blood --version
 - `--lcov FILE` names an LCOV file, for example from `bloodwork --lcov FILE`. A relative `FILE` is relative to the current directory. The file must be UTF-8. A leading UTF-8 byte order mark is accepted. A UTF-16 file is an error with exit code 2. An absolute path in the file can use a symbolic link to the project, or the project can be a symbolic link. A recorded file that cannot be resolved keeps its own path and has no coverage. With this option, the command does not run bloodwork and does not run tests.
 - `--threshold N` sets the threshold. `N` is a positive finite number, for example `4` or `7.5`. Default: 6. A function fails when its exact score is greater than or equal to `N`. The command does not round the score before it compares. Other values, for example `0`, `-1`, `nan` and `inf`, give exit code 2.
 - `--json` writes one JSON object instead of the table. See below.
+- `--summary` writes totals and the worst function instead of the list of functions. It works with the table and with `--json`. See below.
 - Unknown options and extra arguments give exit code 2.
 - The command runs `blood map SRC --outline --json` in `PROJECT`. `SRC` is the `src` field of `package.blood`. Without this field, `SRC` is the package root. Test files, the standard library and nested packages are not analyzed.
 
@@ -82,7 +83,36 @@ crap4blood . --lcov coverage.info --threshold 4 --json
 | `start`, `end` | The first and last line of the function. |
 | `cc`, `coverage`, `crap` | Cyclomatic complexity, line coverage and CRAP score. |
 
-The table and the JSON output give the same exit code for the same input.
+### Summary output
+
+`--summary` writes six lines to stdout. The summary always uses every analyzed function.
+
+```sh
+crap4blood . --lcov coverage.info --summary
+```
+
+```text
+functions: 6
+passed: 5
+failed: 1
+average CRAP: 4.50
+worst: src/main.blood:15 sample.untested CRAP 20.00
+FAIL 1/6 functions have CRAP >= 6.00
+```
+
+`failed` is the number of functions with a score at or above the threshold. The average is the arithmetic mean of the exact scores. The worst function is the first function in the order of the table.
+
+`--summary --json` writes one JSON object and a final newline:
+
+```json
+{"threshold":6.0,"passed":false,"summary":{"functions":6,"passed":5,"failed":1,"average_crap":4.5,"worst":{"name":"sample.untested","file":"src/main.blood","start":15,"end":23,"cc":4,"coverage":0.0,"crap":20.0}}}
+```
+
+`average_crap` is not rounded. `worst` has the same fields as a function in the full JSON output. The object has no top-level `functions` field.
+
+### Exit codes
+
+The table, the JSON output and both summaries give the same exit code for the same input.
 
 | Exit code | Meaning |
 |---|---|

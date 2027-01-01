@@ -20,7 +20,7 @@ pub fn sort_rows(rows: Vec<Scored>) -> Vec<Scored> {
     rows.clone().sorted_by_key { r => (std.Reverse.new(r.crap), r.file.clone(), r.start, r.name.clone()) }
 }
 
-pub fn summary(rows: Vec<Scored>, threshold: f64) -> str {
+pub fn result_line(rows: Vec<Scored>, threshold: f64) -> str {
     let failed = count_failures(rows, threshold)
     if failed == 0 {
         "PASS ${rows.len()} functions\n"
@@ -40,13 +40,19 @@ pub fn render_table(rows: Vec<Scored>, threshold: f64) -> str {
     let table = [table_row(r, threshold) for r in sort_rows(rows)]
     let widths = [table.fold(header[i].len()) { acc, row => std.num.max(acc, row[i].len()) } for i in 0..6]
     let body = std.text.join([render_row(row, widths) for row in table], "")
-    "${render_row(header, widths)}$body${summary(rows, threshold)}"
+    "${render_row(header, widths)}$body${result_line(rows, threshold)}"
 }
 
 @derive(Copy, Eq, Show)
 pub enum Format {
     Table
     Json
+}
+
+@derive(Copy, Eq, Show)
+pub enum View {
+    Full
+    Summary
 }
 
 @derive(std.Json)
@@ -62,9 +68,46 @@ pub fn render_json(rows: Vec<Scored>, threshold: f64) -> str {
     "${std.json.encode(report)}\n"
 }
 
-pub fn render(rows: Vec<Scored>, threshold: f64, format: Format) -> str {
-    match format {
-        .Table => render_table(rows, threshold),
-        .Json => render_json(rows, threshold),
+@derive(std.Json)
+pub struct Summary {
+    functions: u64
+    passed: u64
+    failed: u64
+    average_crap: f64
+    worst: Scored
+}
+
+@derive(std.Json)
+priv struct JsonSummary {
+    threshold: f64
+    passed: bool
+    summary: Summary
+}
+
+pub fn summarize(rows: Vec<Scored>, threshold: f64) -> Summary requires !rows.is_empty() {
+    let functions = rows.len()
+    let failed = count_failures(rows, threshold)
+    let total = rows.fold(0.0) { acc, r => acc + r.crap }
+    Summary { functions, passed: functions - failed, failed, average_crap: total / functions.to_f64(), worst: sort_rows(rows)[0].clone() }
+}
+
+pub fn render_summary(rows: Vec<Scored>, threshold: f64) -> str {
+    let s = summarize(rows, threshold)
+    let worst = "${s.worst.file}:${s.worst.start} ${s.worst.name} CRAP ${fixed(s.worst.crap, 100, 2)}"
+    let totals = "functions: ${s.functions}\npassed: ${s.passed}\nfailed: ${s.failed}\naverage CRAP: ${fixed(s.average_crap, 100, 2)}\n"
+    "${totals}worst: $worst\n${result_line(rows, threshold)}"
+}
+
+pub fn render_json_summary(rows: Vec<Scored>, threshold: f64) -> str {
+    let summary = summarize(rows, threshold)
+    "${std.json.encode(JsonSummary { threshold, passed: summary.failed == 0, summary })}\n"
+}
+
+pub fn render(rows: Vec<Scored>, threshold: f64, format: Format, view: View) -> str {
+    match (format, view) {
+        (.Table, .Full) => render_table(rows, threshold),
+        (.Json, .Full) => render_json(rows, threshold),
+        (.Table, .Summary) => render_summary(rows, threshold),
+        (.Json, .Summary) => render_json_summary(rows, threshold),
     }
 }
