@@ -1,0 +1,9 @@
+#!/bin/sh
+# Run the real bloodwork and keep a copy of its LCOV file. scripts/action.py puts this directory first on PATH.
+set -eu
+"$CRAP4BLOOD_BLOODWORK" "$@"
+previous=""
+for argument; do
+  if [ "$previous" = --lcov ]; then cp "$argument" "$CRAP4BLOOD_LCOV"; fi
+  previous="$argument"
+done

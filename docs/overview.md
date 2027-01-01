@@ -40,6 +40,16 @@ validate --+--> build-linux --> release (publish, move v0) --+--> publish-macos
 
 `scripts/check_repo.py` permits macOS and `continue-on-error` only in the job `build-macos` of this workflow. It also checks that `release` does not wait for this job.
 
+## GitHub Action
+
+`action.yml` is a composite Action for other repositories. `scripts/action.py` has the logic.
+
+```text
+prepare (inputs, version, download, checksum) --> setup-blood --> bloodwork (only without LCOV) --> analyze (report, failures, SARIF)
+```
+
+`analyze` runs the command two or three times: for the report, for the number of failures and for SARIF. `scripts/action-bin/bloodwork` keeps the LCOV file of the first run, so that the tests of the project run only once. `.github/workflows/action-test.yml` tests the Action of the current commit with a local release server.
+
 ## Repository gate
 
 `scripts/self-crap.sh` is the CRAP gate for this repository. It builds crap4blood into a temporary directory and runs the binary on this repository with threshold 6. The script fails when the binary fails or when the report has no functions. It needs `blood`, Clang and `bloodwork` on `PATH`. The CI job `crap` runs the script. See [ADR 0004](adr/0004-crap4blood-checks-itself.md).

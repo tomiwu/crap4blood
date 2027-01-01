@@ -21,3 +21,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Config file `crap4blood.json` with `--config FILE` and `--no-config`.
 - Platforms: Linux x86-64, tested in CI. macOS arm64, tested by hand. Windows x86-64 through WSL2. Linux arm64 and native Windows are not tested.
 - Release binaries for Linux x86-64 and, when the build succeeds, macOS arm64, with SHA-256 checksums.
+- Reusable GitHub Action `tomiwu/crap4blood` that downloads a release, checks its checksum and runs the analysis.

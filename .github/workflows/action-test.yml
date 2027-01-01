@@ -1,0 +1,97 @@
+name: Action test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  action-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-blood
+      - name: Install Clang and lld
+        run: sudo apt-get update && sudo apt-get install -y clang lld
+      - name: Require a supported Clang
+        run: bash scripts/require-clang.sh
+      - name: Build the release binary
+        run: blood build crap4blood.main --release -o "$RUNNER_TEMP/crap4blood"
+      - name: Serve the release from this computer
+        run: |
+          version="$("$RUNNER_TEMP/crap4blood" --version)"
+          tag="v${version#crap4blood }"
+          url=http://127.0.0.1:8765
+          python3 scripts/release.py package "$tag" linux-x86_64 "$RUNNER_TEMP/crap4blood" "$RUNNER_TEMP/release/download/$tag"
+          nohup python3 -m http.server 8765 --bind 127.0.0.1 --directory "$RUNNER_TEMP/release" >"$RUNNER_TEMP/server.log" 2>&1 &
+          curl -fsS --retry 10 --retry-delay 1 --retry-connrefused "$url/download/$tag/SHA256SUMS.txt"
+          echo "CRAP4BLOOD_TEST_RELEASE_URL=$url" >>"$GITHUB_ENV"
+
+      - name: Run the Action on a project that passes
+        id: pass
+        uses: ./
+        with:
+          path: tests/sample
+          lcov: tests/fixtures/sample-full.lcov
+          sarif: true
+      - name: Check the passing run
+        env:
+          RESULT: ${{ steps.pass.outcome }} ${{ steps.pass.outputs.exit-code }} ${{ steps.pass.outputs.failures }}
+          SARIF_FILE: ${{ steps.pass.outputs.sarif-file }}
+        run: |
+          echo "$RESULT $SARIF_FILE"
+          [ "$RESULT" = "success 0 0" ]
+          jq -e '.version == "2.1.0" and .runs[0].results == []' "$SARIF_FILE"
+
+      - name: Run the Action with an expected breach
+        id: breach
+        continue-on-error: true
+        uses: ./
+        with:
+          path: tests/sample
+          lcov: tests/fixtures/sample.lcov
+      - name: Check the expected breach
+        env:
+          RESULT: ${{ steps.breach.outcome }} ${{ steps.breach.outputs.exit-code }} ${{ steps.breach.outputs.failures }}
+        run: |
+          echo "$RESULT"
+          [ "$RESULT" = "failure 1 1" ]
+
+      - name: Run the Action with a permitted breach
+        id: permitted
+        uses: ./
+        with:
+          path: tests/sample
+          lcov: tests/fixtures/sample.lcov
+          fail-on-breach: false
+      - name: Check the permitted breach
+        env:
+          RESULT: ${{ steps.permitted.outcome }} ${{ steps.permitted.outputs.exit-code }} ${{ steps.permitted.outputs.failures }}
+        run: |
+          echo "$RESULT"
+          [ "$RESULT" = "success 1 1" ]
+
+      - name: Copy the sample project
+        run: cp -r tests/sample "$RUNNER_TEMP/sample copy"
+      - name: Run the Action with real bloodwork
+        id: bloodwork
+        uses: ./
+        with:
+          path: ${{ runner.temp }}/sample copy
+          sarif: true
+          fail-on-breach: false
+      - name: Check the run with real bloodwork
+        env:
+          RESULT: ${{ steps.bloodwork.outcome }} ${{ steps.bloodwork.outputs.exit-code }} ${{ steps.bloodwork.outputs.failures }}
+          SARIF_FILE: ${{ steps.bloodwork.outputs.sarif-file }}
+        run: |
+          echo "$RESULT $SARIF_FILE"
+          [ "$RESULT" = "success 1 1" ]
+          jq -e '.runs[0].results | length == 1' "$SARIF_FILE"
+          diff -r tests/sample "$RUNNER_TEMP/sample copy"
+          git diff --exit-code

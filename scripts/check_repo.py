@@ -180,6 +180,15 @@ def check_release_workflow(path, text):
     return errors
 
 
+ACTION_TEST = ".github/workflows/action-test.yml"
+EXPECTED_BREACH = "        id: breach\n        continue-on-error: true\n        uses: ./\n"
+
+
+def without_expected_breach(text):
+    """The Action test without its step that must fail. A later step must check the outcome of that step."""
+    return text.replace(EXPECTED_BREACH, "", 1) if "${{ steps.breach.outcome }}" in text else text
+
+
 # The end-to-end scripts that each job must run. e2e-bloodwork.sh needs bloodwork in the same job.
 JOB_SCRIPTS = {
     "test": {"e2e-bloodwork.sh"},
@@ -440,10 +449,13 @@ def check_text(path, text):
         errors.append(f"{path}: an e2e script must not set PATH, the toolchain can be in another directory")
     if path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml")):
         shared = without_macos_job(text) if path == RELEASE else text
+        required = without_expected_breach(shared) if path == ACTION_TEST else shared
         if re.search(r"macos", shared, re.I):
             errors.append(f"{path}: macOS is not tested in CI")
-        if re.search(r"continue-on-error:\s*true", shared):
+        if re.search(r"continue-on-error:\s*true", required):
             errors.append(f"{path}: continue-on-error is not allowed")
+        if "pull_request_target" in text:
+            errors.append(f"{path}: pull_request_target is not allowed")
         if re.search(r"hashFiles\(", text):
             errors.append(f"{path}: conditional steps based on file existence are not allowed")
         if re.search(r"\|\| true", text):

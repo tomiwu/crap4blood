@@ -1,0 +1,90 @@
+name: CRAP Score for Blood (crap4blood)
+description: Calculate CRAP scores for Blood functions and fail CI when a function reaches the threshold.
+branding:
+  icon: activity
+  color: red
+
+inputs:
+  version:
+    description: The crap4blood release, vX.Y.Z, X.Y.Z or latest. Empty selects the version of the Action.
+    default: ''
+  path:
+    description: The project directory that contains package.blood.
+    default: '.'
+  lcov:
+    description: An optional LCOV file. Without it, bloodwork runs the tests and measures the coverage.
+    default: ''
+  threshold:
+    description: A function with a score at or above this number fails. Empty selects the config file or the default.
+    default: '6'
+  format:
+    description: The report in the job log, table, json, markdown, github or sarif. Empty selects the config file or the default.
+    default: github
+  baseline:
+    description: An optional baseline file. With it, only a regression fails.
+    default: ''
+  config:
+    description: An optional config file. Empty selects crap4blood.json in the project directory.
+    default: ''
+  sarif:
+    description: Write a SARIF file, true or false.
+    default: 'false'
+  fail-on-breach:
+    description: Fail the step when a function fails the gate, true or false. An error always fails the step.
+    default: 'true'
+
+outputs:
+  exit-code:
+    description: The exit code of crap4blood, 0, 1 or 2. It is 2 for each error of the Action.
+    value: ${{ steps.analyze.outputs.exit-code || '2' }}
+  failures:
+    description: The number of functions that fail the gate. It is empty without a valid analysis.
+    value: ${{ steps.analyze.outputs.failures }}
+  sarif-file:
+    description: The absolute path of the SARIF file, or an empty value.
+    value: ${{ steps.analyze.outputs.sarif-file }}
+
+runs:
+  using: composite
+  steps:
+    - name: Stop on native Windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        Write-Output "::error::crap4blood has no binary for Windows/$env:RUNNER_ARCH. The supported platforms are Linux/X64 and macOS/ARM64. Use WSL2 or build crap4blood locally."
+        exit 1
+    - name: Download crap4blood
+      id: prepare
+      shell: bash
+      env:
+        ACTION_REF: ${{ github.action_ref }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_LCOV: ${{ inputs.lcov }}
+        INPUT_THRESHOLD: ${{ inputs.threshold }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_SARIF: ${{ inputs.sarif }}
+        INPUT_FAIL_ON_BREACH: ${{ inputs.fail-on-breach }}
+      run: python3 "$GITHUB_ACTION_PATH/scripts/action.py" prepare
+    - uses: $/.github/actions/setup-blood
+    - name: Install bloodwork
+      if: steps.prepare.outputs.bloodwork == 'true'
+      shell: bash
+      env:
+        DIRECTORY: ${{ steps.prepare.outputs.directory }}
+      run: |
+        if [ "$RUNNER_OS" = Linux ] && ! { command -v clang && command -v ld.lld; } >/dev/null; then
+          sudo apt-get update
+          sudo apt-get install -y clang lld
+        fi
+        bash "$GITHUB_ACTION_PATH/scripts/require-clang.sh"
+        bash "$GITHUB_ACTION_PATH/scripts/install-bloodwork.sh" "$DIRECTORY/bin"
+        echo "$DIRECTORY/bin" >>"$GITHUB_PATH"
+    - name: Calculate the CRAP scores
+      id: analyze
+      shell: bash
+      env:
+        DIRECTORY: ${{ steps.prepare.outputs.directory }}
+      run: python3 "$GITHUB_ACTION_PATH/scripts/action.py" analyze

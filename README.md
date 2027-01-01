@@ -85,7 +85,7 @@ The table goes to stdout. By default, it lists the highest CRAP score first. Err
 
 The values are case-sensitive. If you repeat `--format`, the last value wins. All formats use the exclusions and the display options. The config key `format` has the same values.
 
-Paths in all formats are relative to `PROJECT` and use `/`. GitHub needs paths relative to the repository root. In CI, run the command in the repository root and give the repository root as `PROJECT`. If the package is in a subdirectory, GitHub cannot connect an annotation or a SARIF result to its file.
+Paths in all formats are relative to `PROJECT` and use `/`. GitHub needs paths relative to the repository root. In CI, run the command in the repository root and give the repository root as `PROJECT`. If the package is in a subdirectory, GitHub cannot connect an annotation or a SARIF result to its file. The [GitHub Action](#github-action) corrects these paths.
 
 ### JSON output
 
@@ -340,6 +340,89 @@ All output formats and all summaries give the same exit code for the same input.
 | 2 | Invalid input, an unknown format, an invalid or missing option value, a conflict of options or a tool error, for example malformed LCOV or JSON, an invalid baseline, a missing `--config` file, an invalid config file, no function found, or every function excluded. |
 
 A function without coverage data has coverage 0. If the source range of a function cannot be found, the command stops with exit code 2.
+
+## GitHub Action
+
+The Action downloads a released crap4blood binary, checks its checksum, sets up Blood and runs the analysis.
+
+```yaml
+name: CRAP
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  crap:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: tomiwu/crap4blood@v0
+        id: crap
+        with:
+          sarif: true
+      - uses: github/codeql-action/upload-sarif@v4
+        if: ${{ !cancelled() && steps.crap.outputs.sarif-file != '' }}
+        with:
+          sarif_file: ${{ steps.crap.outputs.sarif-file }}
+```
+
+Pull requests from forks and some other pull requests cannot upload to code scanning, because their token has no `security-events: write`. In that case, upload the file as an artifact:
+
+```yaml
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.crap.outputs.sarif-file != '' }}
+        with:
+          name: crap-sarif
+          path: ${{ steps.crap.outputs.sarif-file }}
+```
+
+Without `lcov`, the Action installs Clang, lld and bloodwork when necessary, and bloodwork runs the tests of the project one time. If a step before the Action writes an LCOV file, use that file. The Action then does not install bloodwork and does not run tests:
+
+```yaml
+      - uses: tomiwu/crap4blood@v0.1.0
+        with:
+          path: packages/app
+          lcov: coverage.info
+```
+
+### Action inputs
+
+| Input | Default | Meaning |
+|---|---|---|
+| `version` | empty | The crap4blood release: `vX.Y.Z`, `X.Y.Z` or `latest`. Empty selects the version of the Action. |
+| `path` | `.` | The project directory that contains `package.blood`. |
+| `lcov` | empty | An LCOV file for `--lcov`. |
+| `threshold` | `6` | The value of `--threshold`. |
+| `format` | `github` | The report in the job log, as for `--format`: `table`, `json`, `markdown`, `github` or `sarif`. |
+| `baseline` | empty | A baseline file for `--baseline`. |
+| `config` | empty | A config file for `--config`. Empty reads `crap4blood.json` in `path` when this file exists. |
+| `sarif` | `false` | With `true`, the Action writes a SARIF file. `format: sarif` also writes this file. |
+| `fail-on-breach` | `true` | With `false`, a function that fails the gate does not fail the step. An error always fails the step. |
+
+- Relative paths are relative to `GITHUB_WORKSPACE`. In annotations and in SARIF, the Action makes the paths relative to the repository root. The formats `table`, `json` and `markdown` keep paths relative to `path`.
+- Precedence: an Action input that is not empty, then the config file, then the default of the command. `threshold` and `format` have default values in the Action. Set `threshold: ''` or `format: ''` to use the value of the config file.
+
+### Action outputs
+
+| Output | Meaning |
+|---|---|
+| `exit-code` | The [exit code](#exit-codes) of crap4blood. It is `2` for each error of the Action. |
+| `failures` | The number of functions that fail the gate, or the number of regressions with a baseline. Display options do not change it. It is empty after an error. |
+| `sarif-file` | The absolute path of the SARIF file, or an empty value. |
+
+### Action versions and runners
+
+- `tomiwu/crap4blood@v0` follows the newest `0.x` release. An exact tag, for example `tomiwu/crap4blood@v0.1.0`, always uses the same release.
+- If `version` selects a different release, Blood and bloodwork still have the versions that the Action pins.
+- Supported runners: Linux x86-64 with glibc 2.39 or later (`ubuntu-24.04`), and macOS 15 or later on Apple Silicon (`macos-15`), when the release has a macOS archive. Other runners stop with an error. On Windows, use WSL2 or a local build.
+
+To list the Action on GitHub Marketplace, the owner opens `action.yml` on GitHub, selects "Draft a release", selects "Publish this Action to the GitHub Marketplace" and publishes the release by hand.
 
 ## Dependency updates
 
