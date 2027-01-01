@@ -3,7 +3,6 @@
 Usage: python3 -I scripts/e2e_symlink.py BINARY
 It creates links in a temporary directory and uses invented data only.
 """
-import os
 import shutil
 import subprocess
 import sys

@@ -157,7 +157,7 @@ priv fn is_absolute(file: str, rules: PathRules) -> bool {
 
 pub fn outside_files(hits: Vec<Hit>, rules: PathRules) -> Vec<str> {
     let files = [h.file.clone() for h in hits if is_absolute(h.file, rules)]
-    [files[i].clone() for i in Vec<u64>.from_fn(files.len()) { i => i } if !files.slice(0, i).contains(files[i])]
+    [files[i].clone() for i in 0..files.len() if files.find_index { x => x == files[i] } == .Some(i)]
 }
 
 priv fn relocated(h: Hit, aliases: Vec<Alias>, root: str, rules: PathRules) -> Hit {

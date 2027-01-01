@@ -88,13 +88,23 @@ priv fn read_text(path: str) -> str needs { std.sys.Fs } fails { CliError } {
     try { std.sys.Fs.read_text(path)? } catch { _ => fail CliError { message: "cannot read $path" } }
 }
 
-// A file that cannot be resolved (deleted, or from another machine) keeps its own path and matches no source file.
-priv fn physical_alias(file: str) -> Alias needs { std.sys.Fs } {
-    let to = match (try std.sys.Fs.resolve(file)) {
-        .Ok(path) => path.clone(),
+// `Fs.resolve` succeeds for a missing path, so a missing or unresolved file keeps its lexical path.
+priv fn present(file: str) -> bool needs { std.sys.Fs } {
+    match (try std.sys.Fs.exists(file)) {
+        .Ok(found) => found,
+        .Err(_) => false,
+    }
+}
+
+priv fn resolved_or_same(file: str) -> str needs { std.sys.Fs } {
+    match (try std.sys.Fs.resolve(file)) {
+        .Ok(path) => path,
         .Err(_) => file.clone(),
     }
-    Alias { from: file.clone(), to }
+}
+
+priv fn physical_alias(file: str) -> Alias needs { std.sys.Fs } {
+    Alias { from: file.clone(), to: if present(file) { resolved_or_same(file) } else { file.clone() } }
 }
 
 priv fn load_hits(lcov: str, root: str, rules: PathRules) -> Vec<Hit> needs { std.sys.Fs } fails { CliError } {
