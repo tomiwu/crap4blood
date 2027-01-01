@@ -39,10 +39,11 @@ The default threshold is 6. A function fails when its score is 6 or more.
 | D12 | Branch protection: enable it after issue #1 merges. The loop runs `scripts/protect-main.sh` before it starts the next issue. |
 | D13 | Development: GitHub issues and the Sandcastle loop on the local box. One worker. No cloud agents. All text is English (ASD-STE100). |
 | D14 | Owner rule (2027-01-01): Claude Code writes the code. The local Cursor CLI with a Grok model checks the style rules in `docs/CODING_STANDARDS.md` and reviews the code. `REVIEW_AGENT=cursor` uses the first available model from `grok-5-high`, `grok-4.7-high`, `gpt-6-luna-medium`. The loop skips models that `agent --list-models` does not list. A failure or stall changes to the next model. This is an exception to the Grok restriction only for the Cursor reviewer in this project. Composer 2.5, fast models and Cursor cloud agents remain prohibited. |
+| D15 | Owner request (2027-01-01 17:06): Claude Code with `claude-opus-5-6` (Claude Opus 5.6) writes the code for the simplification pass. The Cursor CLI reviewer from D14 does not change. |
 
 ### Fallback model order
 
-1. Primary agent: Claude Code with `claude-sonnet-5-5`. Default reviewer: the local Cursor CLI as in D14. With `REVIEW_AGENT=claude`, the reviewer is Claude Code with `claude-opus-5-5`.
+1. Primary agent: Claude Code with `claude-opus-5-6` (see D15). Default reviewer: the local Cursor CLI as in D14. With `REVIEW_AGENT=claude`, the reviewer is Claude Code with `claude-opus-5-5`.
 2. When Claude reaches a usage limit, use the local Cursor CLI in this order:
    1. `gemini-4-hydrogen-medium`
    2. `gpt-6-luna-medium`
