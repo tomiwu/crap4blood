@@ -25,4 +25,7 @@ gh api --method PUT "repos/$REPO/branches/main/protection" --input - >/dev/null 
   "allow_deletions": false
 }
 JSON
-echo "Branch protection is enabled on main."
+# Allow auto-merge. The merge still waits for the required checks. Allow GITHUB_TOKEN to open pull requests.
+gh api --method PATCH "repos/$REPO" -F allow_auto_merge=true >/dev/null
+gh api --method PUT "repos/$REPO/actions/permissions/workflow" -f default_workflow_permissions=read -F can_approve_pull_request_reviews=true >/dev/null
+echo "Branch protection and auto-merge are enabled on main."

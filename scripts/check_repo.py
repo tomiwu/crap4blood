@@ -109,7 +109,8 @@ REQUIRED_WORKFLOW_LINES = [
     "  workflow_dispatch:\n",
     "  pull_request:\n",
 ]
-SETUP_BLOOD = "uses: anomalyco/blood/.github/actions/setup-blood@v"
+SETUP_ACTION = ".github/actions/setup-blood/action.yml"
+SETUP_BLOOD = "uses: ./.github/actions/setup-blood\n"
 LINUX_STEPS = [
     "    runs-on: ubuntu-24.04\n",
     "uses: actions/checkout@v7",
@@ -134,6 +135,8 @@ def check_workflow(path, text):
         errors += missing_steps(path, job, text, LINUX_STEPS)
         if "matrix" in job_text(text, job):
             errors.append(f"{path}: job {job} must not use a matrix, it changes the check name")
+    if "setup-blood@v" in text:
+        errors.append(f"{path}: use the local action {SETUP_ACTION}, the update workflow cannot change this file")
     if re.search(r"^\s*(?:- )?if:|\|\| true|\bsecrets\.", text, re.M):
         errors.append(f"{path}: conditional steps, '|| true' and secrets are not allowed")
     return errors
@@ -169,6 +172,12 @@ def check_e2e_wiring(scripts, precommit_text, ci_text):
     return errors
 
 
+def check_test_wiring(names, precommit_text, ci_text):
+    """Each Python test in scripts/ must run in scripts/precommit.sh and in CI."""
+    return [f"{path}: does not run scripts/{name}" for name in sorted(names)
+            for path, text in (("scripts/precommit.sh", precommit_text), (CI_PATH, ci_text)) if f"scripts/{name}" not in text]
+
+
 PROTECT_CONTEXTS = re.compile(r'"contexts":\s*\[(.*?)\]', re.S)
 PROTECT_JOBS = re.compile(r"^for job in ([\w -]+); do$", re.M)
 LOOP_JOBS = re.compile(r"^const REQUIRED_CI_JOBS = \[(.*?)\];", re.M | re.S)
@@ -196,7 +205,7 @@ def check_required_checks(ci_text, protect_text, loop_text):
 PIN_PATTERNS = {
     "package.blood": re.compile(r'^\s*toolchain:\s*"([^"]*)"', re.M),
     "tests/sample/package.blood": re.compile(r'^\s*toolchain:\s*"([^"]*)"', re.M),
-    CI_PATH: re.compile(r"setup-blood@v(\S+)"),
+    SETUP_ACTION: re.compile(r"setup-blood@v(\S+)"),
     ".sandcastle/Containerfile": re.compile(r"^ARG BLOOD_VERSION=(\S+)", re.M),
 }
 PIN_FILES = list(PIN_PATTERNS)
@@ -237,6 +246,101 @@ def check_self_crap(script_text, files):
     for name in sorted(f for f in files if re.fullmatch(r"scripts/bootstrap[\w.]*", f)):
         errors.append(f"{name}: the bootstrap gate is deleted")
     return errors
+
+
+DEPENDABOT = ".github/dependabot.yml"
+UPDATE_BLOOD = ".github/workflows/update-blood.yml"
+AUTO_MERGE = ".github/workflows/auto-merge-deps.yml"
+PROTECT_PATH = "scripts/protect-main.sh"
+DEPENDABOT_ECOSYSTEMS = {"github-actions": "/", "npm": "/.sandcastle"}
+UPDATE_PERMISSIONS = {"actions": "write", "contents": "write", "pull-requests": "write"}
+AUTO_MERGE_PERMISSIONS = {"contents": "write", "pull-requests": "write"}
+
+
+def yaml_value(text, key):
+    m = re.search(rf"^\s*{key}:\s*[\"']?([^\"'\n#]*?)[\"']?\s*$", text, re.M)
+    return m.group(1) if m else None
+
+
+def yaml_keys(text, section):
+    """The keys at two spaces of a top-level mapping, for example `on` or `permissions`, with their values."""
+    m = re.search(rf"^{section}:[ \t]*\n((?:[ \t]+\S.*\n?)+)", text, re.M)
+    return dict(re.findall(r"^  ([\w-]+):[ \t]*(\S*)", m.group(1), re.M)) if m else {}
+
+
+def check_dependabot(text):
+    blocks = {yaml_value(b, "package-ecosystem"): b for b in re.split(r"^  - (?=package-ecosystem:)", text, flags=re.M)[1:]}
+    errors = []
+    for name, directory in DEPENDABOT_ECOSYSTEMS.items():
+        block = blocks.get(name, "")
+        types = re.search(r"update-types:\s*\[([^\]]*)\]", block)
+        wanted = {
+            f"an entry for {name}": bool(block),
+            f"directory {directory}": yaml_value(block, "directory") == directory,
+            "a weekly schedule": yaml_value(block, "interval") == "weekly",
+            "one group for minor and patch updates": bool(types) and set(re.findall(r"\w+", types.group(1))) == {"minor", "patch"},
+        }
+        errors += [f"{DEPENDABOT}: {name} needs {what}" for what, ok in wanted.items() if not ok]
+    if 'dependency-name: "anomalyco/blood/*"' not in blocks.get("github-actions", ""):
+        errors.append(f"{DEPENDABOT}: github-actions must ignore anomalyco/blood/*, the update workflow pins it")
+    return errors
+
+
+def check_automation_workflow(path, text, triggers, permissions, phrases):
+    have = set(yaml_keys(text, "on"))
+    errors = [f"{path}: missing the trigger {name}" for name in triggers if name not in have]
+    if yaml_keys(text, "permissions") != permissions:
+        errors.append(f"{path}: the permissions must be exactly {permissions}")
+    errors += [f"{path}: must contain {phrase!r}" for phrase in phrases if phrase not in text]
+    return errors
+
+
+def check_dependency_automation(texts):
+    """The files for automatic dependency updates must exist with the right triggers, permissions and commands."""
+    errors = [f"{path}: is missing" for path in (DEPENDABOT, UPDATE_BLOOD, AUTO_MERGE, PROTECT_PATH) if path not in texts]
+    if DEPENDABOT in texts:
+        errors += check_dependabot(texts[DEPENDABOT])
+    if UPDATE_BLOOD in texts:
+        errors += check_automation_workflow(
+            UPDATE_BLOOD, texts[UPDATE_BLOOD], ["schedule", "workflow_dispatch"], UPDATE_PERMISSIONS,
+            ["cron:", "bash scripts/update-blood.sh"],
+        )
+    if AUTO_MERGE in texts:
+        errors += check_automation_workflow(
+            AUTO_MERGE, texts[AUTO_MERGE], ["pull_request", "workflow_dispatch"], AUTO_MERGE_PERMISSIONS,
+            ["github.actor == 'dependabot[bot]'", "startsWith(github.head_ref, 'deps/blood-')", "--auto --squash"],
+        )
+        if "--admin" in texts[AUTO_MERGE]:
+            errors.append(f"{AUTO_MERGE}: an admin merge is not allowed")
+    errors += [f"{PROTECT_PATH}: must set {name}" for name in ("allow_auto_merge", "can_approve_pull_request_reviews")
+               if PROTECT_PATH in texts and name not in texts[PROTECT_PATH]]
+    return errors
+
+
+UPDATE_SCRIPT = "scripts/update-blood.sh"
+UPDATE_SCRIPT_PHRASES = [
+    "gh pr create", "gh workflow run ci.yml --ref", "gh workflow run auto-merge-deps.yml", "scripts/update_pins.py",
+]
+
+
+def check_update_script(text):
+    """The script must start CI and auto-merge itself: a pull request from GITHUB_TOKEN starts no workflow."""
+    return [f"{UPDATE_SCRIPT}: must contain {phrase!r}" for phrase in UPDATE_SCRIPT_PHRASES if phrase not in text]
+
+
+README_DEPENDENCIES = [
+    "Dependabot", "update-blood.yml", "auto-merge-deps.yml", "deps/blood-", "GITHUB_TOKEN", "scripts/protect-main.sh",
+    "scripts/build-image.sh", "scripts/start-loop.sh", "rebuild",
+]
+
+
+def check_readme_dependencies(text):
+    """The README must have a Dependency updates section that names the workflows and the rebuild of the loop image."""
+    section = re.search(r"^## Dependency updates\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    if not section:
+        return ["README.md: the section 'Dependency updates' is missing"]
+    return [f"README.md: the section 'Dependency updates' does not name {name!r}" for name in README_DEPENDENCIES
+            if name not in section.group(1)]
 
 
 # Fixtures that scripts/e2e.sh must not find.
@@ -299,6 +403,10 @@ def check_text(path, text):
             errors.append(f"{path}: continue-on-error is not allowed")
         if re.search(r"hashFiles\(", text):
             errors.append(f"{path}: conditional steps based on file existence are not allowed")
+        if re.search(r"\|\| true", text):
+            errors.append(f"{path}: '|| true' is not allowed")
+        if re.search(r"\bsecrets\.(?!GITHUB_TOKEN\b)", text):
+            errors.append(f"{path}: only secrets.GITHUB_TOKEN is allowed")
         if path == ".github/workflows/ci.yml":
             errors.extend(check_workflow(path, text))
     return errors
@@ -322,6 +430,9 @@ def main():
     if ci.is_file() and precommit.is_file():
         names = {Path(f).name for f in files if re.fullmatch(r"scripts/e2e[\w-]*\.sh", f)}
         errors.extend(check_e2e_wiring(names, precommit.read_text(encoding="utf-8"), ci.read_text(encoding="utf-8")))
+    if ci.is_file() and precommit.is_file():
+        tests = {Path(f).name for f in files if re.fullmatch(r"scripts/\w+_test\.py", f)}
+        errors.extend(check_test_wiring(tests, precommit.read_text(encoding="utf-8"), ci.read_text(encoding="utf-8")))
     protect, loop, readme = (ROOT / f for f in ["scripts/protect-main.sh", ".sandcastle/main.mts", "README.md"])
     if ci.is_file() and protect.is_file() and loop.is_file():
         texts = [f.read_text(encoding="utf-8") for f in (ci, protect, loop)]
@@ -330,6 +441,12 @@ def main():
     errors.extend(check_version_pins(pins))
     if readme.is_file():
         errors.extend(check_readme(readme.read_text(encoding="utf-8")))
+    automation = {p: (ROOT / p).read_text(encoding="utf-8") for p in (DEPENDABOT, UPDATE_BLOOD, AUTO_MERGE, PROTECT_PATH) if (ROOT / p).is_file()}
+    errors.extend(check_dependency_automation(automation))
+    update_script = ROOT / UPDATE_SCRIPT
+    errors.extend(check_update_script(update_script.read_text(encoding="utf-8")) if update_script.is_file() else [f"{UPDATE_SCRIPT}: is missing"])
+    if readme.is_file():
+        errors.extend(check_readme_dependencies(readme.read_text(encoding="utf-8")))
     blood = {f: (ROOT / f).read_text(encoding="utf-8") for f in files if f.startswith("src/") and f.endswith(".blood")}
     errors.extend(check_env_sets(blood))
     errors.extend(check_production_comments(blood))

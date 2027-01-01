@@ -21,6 +21,7 @@ step "test"
 blood test
 (cd tests/sample && blood test)
 python3 scripts/check_repo_test.py
+python3 scripts/update_pins_test.py
 python3 scripts/require_clang_test.py
 
 step "build"

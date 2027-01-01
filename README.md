@@ -92,6 +92,18 @@ The table and the JSON output give the same exit code for the same input.
 
 A function without coverage data has coverage 0. If the source range of a function cannot be found, the command stops with exit code 2.
 
+## Dependency updates
+
+Two tools keep the dependencies up to date. Both make pull requests, and the branch protection on `main` stays on.
+
+- Dependabot (`.github/dependabot.yml`) updates the GitHub Actions and the npm packages of `.sandcastle` each week. It makes one pull request for each ecosystem for the minor and patch updates. It does not change `anomalyco/blood/*`.
+- `.github/workflows/update-blood.yml` runs each week and on `workflow_dispatch`. It reads the newest release of `anomalyco/blood` and the newest commit of `gothammm/bloodwork`. When one is newer than the pin, it opens one pull request on the branch `deps/blood-<version>`. The pull request changes the toolchain in the manifests, the version and the checksums in `.sandcastle/Containerfile`, the `setup-blood` version in `.github/actions/setup-blood/action.yml`, the Blood version in this README and the commit in `scripts/install-bloodwork.sh`. It does nothing when a pull request or a branch for the same versions exists. You must still update the Blood version in `docs/` by hand.
+- `.github/workflows/auto-merge-deps.yml` enables squash auto-merge for the pull requests of `dependabot[bot]` and for the `deps/blood-*` branches of this repository. A pull request merges only when check, lint, test, build and crap pass. Nobody uses an admin merge.
+
+The workflows use only `GITHUB_TOKEN`. A push or a pull request from `GITHUB_TOKEN` does not start other workflows, so `scripts/update-blood.sh` starts CI with `gh workflow run ci.yml --ref <branch>` and starts the auto-merge workflow for the new pull request. For this reason `update-blood.yml` has `actions: write` in addition to `contents: write` and `pull-requests: write`. `GITHUB_TOKEN` cannot change a file in `.github/workflows`, so the `setup-blood` pin is in the local action `.github/actions/setup-blood/action.yml`. Run `bash scripts/protect-main.sh` once. It enables `allow_auto_merge` and lets `GITHUB_TOKEN` open pull requests.
+
+After a Blood version bump merges, you must rebuild the container image of the loop with `bash scripts/build-image.sh`. `scripts/start-loop.sh` rebuilds only an image that does not run, so it keeps an old image with the old Blood version.
+
 ## Development
 
 ```sh

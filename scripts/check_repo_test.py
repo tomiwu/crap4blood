@@ -8,7 +8,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_repo import (
     ROOT, MAX_COMMENT_LINES, PIN_FILES, check_blood_rules, check_e2e_wiring, check_env_sets, check_fixtures,
     check_production_comments, check_readme, check_required_checks, check_self_crap, check_text, check_version_pins,
-    job_text, scan_blood,
+    job_text, scan_blood, check_test_wiring, check_dependency_automation, check_readme_dependencies, check_update_script, yaml_keys,
+    DEPENDABOT, UPDATE_BLOOD, AUTO_MERGE, PROTECT_PATH, SETUP_ACTION, UPDATE_SCRIPT,
 )
 
 CI = ".github/workflows/ci.yml"
@@ -187,7 +188,7 @@ class CheckRepoTest(unittest.TestCase):
         texts = {
             "package.blood": 'Package {\n    toolchain: "0.0.30"\n}\n',
             "tests/sample/package.blood": 'Package {\n    toolchain: "0.0.30"\n}\n',
-            CI: "uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30\nuses: anomalyco/blood/.github/actions/setup-blood@v0.0.30\n",
+            SETUP_ACTION: "uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30\n",
             ".sandcastle/Containerfile": "ARG BLOOD_VERSION=0.0.30\n",
         }
         self.assertEqual(check_version_pins(texts), [])
@@ -195,8 +196,8 @@ class CheckRepoTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(check_version_pins({**texts, path: text.replace("0.0.30", "0.0.25")}))
                 self.assertTrue(check_version_pins({**texts, path: "no pin\n"}))
-        two = texts[CI] + texts[CI].replace("0.0.30", "0.0.29")
-        self.assertTrue(check_version_pins({**texts, CI: two}))
+        two = texts[SETUP_ACTION] + texts[SETUP_ACTION].replace("0.0.30", "0.0.29")
+        self.assertTrue(check_version_pins({**texts, SETUP_ACTION: two}))
         self.assertTrue(check_version_pins({}))
 
     def test_the_repository_pins_one_toolchain(self):
@@ -233,6 +234,14 @@ class CheckRepoTest(unittest.TestCase):
         gone = ci.replace(build, build.replace("scripts/e2e.sh", "scripts/none.sh"))
         self.assertTrue(check_e2e_wiring(both, pre, gone))
 
+    def test_python_tests_must_run_in_precommit_and_ci(self):
+        pre = (ROOT / "scripts/precommit.sh").read_text(encoding="utf-8")
+        names = {"check_repo_test.py", "update_pins_test.py"}
+        self.assertEqual(check_test_wiring(names, pre, CI_TEXT), [])
+        self.assertTrue(check_test_wiring(names, pre.replace("update_pins_test.py", "x"), CI_TEXT))
+        self.assertTrue(check_test_wiring(names, pre, CI_TEXT.replace("update_pins_test.py", "x")))
+        self.assertTrue(check_test_wiring({"new_test.py"}, pre, CI_TEXT))
+
     def test_e2e_bloodwork_needs_bloodwork_in_the_test_job(self):
         pre = "bash scripts/e2e-bloodwork.sh x\n"
         ci = CI_TEXT
@@ -241,6 +250,82 @@ class CheckRepoTest(unittest.TestCase):
         self.assertNotIn("scripts/e2e-bloodwork.sh", job_text(ci, "build"))
         moved = ci.replace(test_job, test_job.replace("scripts/install-bloodwork.sh", "scripts/none.sh"))
         self.assertTrue(check_e2e_wiring({"e2e-bloodwork.sh"}, pre, moved))
+
+    def test_ci_must_use_the_local_setup_action(self):
+        direct = CI_TEXT.replace("uses: ./.github/actions/setup-blood", "uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30", 1)
+        self.assertTrue(check_text(CI, direct))
+
+    def test_only_the_github_token_secret_is_allowed_in_a_workflow(self):
+        update = (ROOT / UPDATE_BLOOD).read_text(encoding="utf-8")
+        self.assertEqual(check_text(UPDATE_BLOOD, update), [])
+        for extra in ["secrets.PAT", "run: x || true", "continue-on-error: true"]:
+            with self.subTest(extra=extra):
+                self.assertTrue(check_text(UPDATE_BLOOD, update + extra + "\n"))
+        self.assertEqual(check_text(UPDATE_BLOOD, update + "x: secrets.GITHUB_TOKEN\n"), [])
+
+    def test_yaml_keys_read_only_the_top_keys_of_a_section(self):
+        text = "on:\n  pull_request:\n  workflow_dispatch:\n    inputs:\n      pull_request:\n  schedule:\n    - cron: x\n\njobs:\n"
+        self.assertEqual(list(yaml_keys(text, "on")), ["pull_request", "workflow_dispatch", "schedule"])
+        self.assertEqual(yaml_keys(text, "permissions"), {})
+
+
+AUTOMATION_FILES = [DEPENDABOT, UPDATE_BLOOD, AUTO_MERGE, PROTECT_PATH]
+AUTOMATION = {path: (ROOT / path).read_text(encoding="utf-8") for path in AUTOMATION_FILES}
+
+
+class DependencyAutomationTest(unittest.TestCase):
+    def test_the_repository_has_the_dependency_automation(self):
+        self.assertEqual(check_dependency_automation(AUTOMATION), [])
+
+    def test_a_missing_file_is_an_error(self):
+        for path in AUTOMATION_FILES:
+            with self.subTest(path=path):
+                self.assertTrue(check_dependency_automation({p: t for p, t in AUTOMATION.items() if p != path}))
+
+    def test_violations_are_detected(self):
+        for path, old, new in [
+            (DEPENDABOT, 'interval: "weekly"', 'interval: "daily"'),
+            (DEPENDABOT, 'directory: "/.sandcastle"', 'directory: "/"'),
+            (DEPENDABOT, 'package-ecosystem: "npm"', 'package-ecosystem: "pip"'),
+            (DEPENDABOT, 'update-types: ["minor", "patch"]', 'update-types: ["minor"]'),
+            (DEPENDABOT, 'update-types: ["minor", "patch"]', 'update-types: ["minor", "patch", "major"]'),
+            (DEPENDABOT, 'dependency-name: "anomalyco/blood/*"', 'dependency-name: "other/*"'),
+            (UPDATE_BLOOD, "  schedule:\n", "  push:\n"),
+            (UPDATE_BLOOD, "  workflow_dispatch:\n", "  push:\n"),
+            (UPDATE_BLOOD, "  actions: write\n", ""),
+            (UPDATE_BLOOD, "  contents: write\n", "  contents: read\n"),
+            (UPDATE_BLOOD, "  pull-requests: write\n", "  pull-requests: write\n  packages: write\n"),
+            (UPDATE_BLOOD, "bash scripts/update-blood.sh", "echo"),
+            (AUTO_MERGE, "  pull_request:\n", "  push:\n"),
+            (AUTO_MERGE, "  workflow_dispatch:\n", "  push:\n"),
+            (AUTO_MERGE, "  contents: write\n", ""),
+            (AUTO_MERGE, "--auto --squash", "--auto --squash --admin"),
+            (AUTO_MERGE, "--auto --squash", "--squash"),
+            (AUTO_MERGE, "dependabot[bot]", "someone"),
+            (AUTO_MERGE, "startsWith(github.head_ref, 'deps/blood-')", "true"),
+            (PROTECT_PATH, "allow_auto_merge", "allow_merge"),
+            (PROTECT_PATH, "can_approve_pull_request_reviews", "x"),
+        ]:
+            with self.subTest(path=path, old=old, new=new):
+                self.assertIn(old, AUTOMATION[path])
+                changed = {**AUTOMATION, path: AUTOMATION[path].replace(old, new)}
+                self.assertTrue(check_dependency_automation(changed))
+
+    def test_the_update_script_starts_ci_and_the_auto_merge(self):
+        script = (ROOT / UPDATE_SCRIPT).read_text(encoding="utf-8")
+        self.assertEqual(check_update_script(script), [])
+        for phrase in ["gh workflow run ci.yml --ref", "gh workflow run auto-merge-deps.yml", "gh pr create"]:
+            with self.subTest(phrase=phrase):
+                self.assertTrue(check_update_script(script.replace(phrase, "echo")))
+        self.assertTrue(check_update_script(""))
+
+    def test_the_readme_explains_the_dependency_updates(self):
+        readme = (ROOT / README).read_text(encoding="utf-8")
+        self.assertEqual(check_readme_dependencies(readme), [])
+        self.assertTrue(check_readme_dependencies(readme.replace("## Dependency updates", "## Other", 1)))
+        for name in ["Dependabot", "update-blood.yml", "auto-merge-deps.yml", "GITHUB_TOKEN", "scripts/build-image.sh", "rebuild"]:
+            with self.subTest(name=name):
+                self.assertTrue(check_readme_dependencies(readme.replace(name, "x")))
 
 
 if __name__ == "__main__":
