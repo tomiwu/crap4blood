@@ -17,7 +17,7 @@ Tools:
 | Formula | cc² × (1 − cov)³ + cc, cyclomatic | Same formula, cyclomatic | Same formula, cognitive by default, cyclomatic optional | Same formula, cognitive; `?` is not counted | CRAP × idiom penalty, cyclomatic | Same formula, cyclomatic |
 | Default threshold | 6, fails when score ≥ threshold | 30 | 15 (strict 8, lenient 25) | 30, plus a project threshold on the percentage of failing functions | 30 | 6 |
 | Output formats | Table, JSON; `--summary` for both | human, json, github, markdown, pr-comment, sarif, shields | table, json, markdown, csv, sarif, html, advice, scorecard-row, github-annotations | human, json | Clippy-style diagnostics | agent (one line per unit), human |
-| Sorting and filtering | Sorted by score, then file, line and name; no filters | `--sort crap\|file`, `--top`, `--min`, `--allow`, `--summary` | `--sort-by`, `--top`, `--only-failing`, coverage bounds, `--group-by file`, `--diff` | Sorted by score | `--top` | `--all` lists every unit |
+| Sorting and filtering | `--sort crap\|file\|coverage\|cc\|name`, `--top`, `--failed`; not with `--summary` | `--sort crap\|file`, `--top`, `--min`, `--allow`, `--summary` | `--sort-by`, `--top`, `--only-failing`, coverage bounds, `--group-by file`, `--diff` | Sorted by score | `--top` | `--all` lists every unit |
 | Exit codes | 0 pass, 1 fail, 2 error | 0, 1 (a gate failed), 2 error | 0, 1, 2; `--no-fail` | Fails on the threshold; `--warn-only` | 1 when a function exceeds `--threshold` | 0, 1, 2 |
 | Coverage input | bloodwork by default, or any LCOV file | LCOV | LCOV | Runs cargo-llvm-cov, or a coverage JSON file | Instrumented tests | Scala `-coverage-out` data |
 | Missing coverage | Coverage 0 | pessimistic (0), optimistic (100) or skip | Same three policies | Not documented | Not documented | Not documented |
@@ -33,7 +33,6 @@ Each item below is a candidate for later work. None is implemented by this compa
 | Candidate | In these tools |
 |---|---|
 | More output formats: Markdown, GitHub annotations, SARIF | cargo-crap, crap4rs |
-| Display filters: `--top N`, show only failing functions, other sort keys | cargo-crap, crap4rs, cargo-crappy |
 | Exclude paths or functions | cargo-crap, crap4rs, crap4rust, cargo-crappy |
 | Config file for the threshold and other options | cargo-crap, crap4rs |
 | Baseline mode that fails on a regression | cargo-crap, crap4rs |

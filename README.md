@@ -33,7 +33,7 @@ bash scripts/install-bloodwork.sh "$HOME/.local/bin"
 ## Usage
 
 ```sh
-crap4blood [PROJECT] [--lcov FILE] [--threshold N] [--json] [--summary]
+crap4blood [PROJECT] [--lcov FILE] [--threshold N] [--json] [--summary] [--top N] [--failed] [--sort KEY]
 crap4blood --help
 crap4blood --version
 ```
@@ -44,6 +44,9 @@ crap4blood --version
 - `--threshold N` sets the threshold. `N` is a positive finite number, for example `4` or `7.5`. Default: 6. A function fails when its exact score is greater than or equal to `N`. The command does not round the score before it compares. Other values, for example `0`, `-1`, `nan` and `inf`, give exit code 2.
 - `--json` writes one JSON object instead of the table. See below.
 - `--summary` writes totals and the worst function instead of the list of functions. It works with the table and with `--json`. See below.
+- `--failed` shows only the functions with a score at or above the threshold.
+- `--sort KEY` selects the order of the functions. Default: `crap`. See [Display options](#display-options).
+- `--top N` shows at most the first `N` functions. `N` is an integer from 1 to 18446744073709551615, with decimal digits only.
 - Unknown options and extra arguments give exit code 2.
 - The command runs `blood map SRC --outline --json` in `PROJECT`. `SRC` is the `src` field of `package.blood`. Without this field, `SRC` is the package root. Test files, the standard library and nested packages are not analyzed.
 
@@ -60,7 +63,7 @@ src/main.blood     7  sample.classify   2  100.0%   2.00
 FAIL 1/2 functions have CRAP >= 6.00
 ```
 
-The table goes to stdout. It lists the highest CRAP score first. Error messages go to stderr.
+The table goes to stdout. By default, it lists the highest CRAP score first. Error messages go to stderr.
 
 ### JSON output
 
@@ -77,11 +80,35 @@ crap4blood . --lcov coverage.info --threshold 4 --json
 | Field | Meaning |
 |---|---|
 | `threshold` | The threshold that the command used. |
-| `passed` | `true` when every function has a score below the threshold. |
-| `functions` | One object for each function. |
+| `passed` | `true` when every analyzed function has a score below the threshold. |
+| `functions` | One object for each function, or for each function that the display options select. |
 | `name`, `file` | The function name from `blood map`, and its file relative to `PROJECT`. |
 | `start`, `end` | The first and last line of the function. |
 | `cc`, `coverage`, `crap` | Cyclomatic complexity, line coverage and CRAP score. |
+
+### Display options
+
+`--failed`, `--sort KEY` and `--top N` change only the table rows and the JSON `functions` list. The command analyzes all functions, applies `--failed`, sorts, and then applies `--top`.
+
+| `KEY` | Order |
+|---|---|
+| `crap` | CRAP score, highest first, then file, start line and name. |
+| `file` | File, then start line and name. |
+| `coverage` | Coverage, lowest first, then the order of `crap`. |
+| `cc` | Cyclomatic complexity, highest first, then the order of `crap`. |
+| `name` | Name, then file and start line. |
+
+```sh
+crap4blood . --lcov coverage.info --sort file --top 1
+```
+
+```text
+FILE            LINE  FUNCTION         CC     COV  CRAP
+src/main.blood     3  sample.identity   1  100.0%  1.00
+FAIL 1/6 functions have CRAP >= 6.00
+```
+
+The last line of the table, the JSON `passed` field and the exit code always describe all analyzed functions. If no function remains, the table has only the header and the last line, and the JSON output has `"functions":[]`. `--summary` with one of these options gives exit code 2.
 
 ### Summary output
 
@@ -100,7 +127,7 @@ worst: src/main.blood:15 sample.untested CRAP 20.00
 FAIL 1/6 functions have CRAP >= 6.00
 ```
 
-`failed` is the number of functions with a score at or above the threshold. The average is the arithmetic mean of the exact scores. The worst function is the first function in the order of the table.
+`failed` is the number of functions with a score at or above the threshold. The average is the arithmetic mean of the exact scores. The worst function is the first function in the default order of the table.
 
 `--summary --json` writes one JSON object and a final newline:
 
@@ -117,8 +144,8 @@ The table, the JSON output and both summaries give the same exit code for the sa
 | Exit code | Meaning |
 |---|---|
 | 0 | Every function has a score below the threshold (default 6). |
-| 1 | One or more functions have a score at or above the threshold. |
-| 2 | Invalid input or a tool error, for example malformed LCOV or JSON, or no function found. |
+| 1 | One or more functions have a score at or above the threshold, also when a display option hides them. |
+| 2 | Invalid input, an invalid or missing option value, a conflict of options or a tool error, for example malformed LCOV or JSON, or no function found. |
 
 A function without coverage data has coverage 0. If the source range of a function cannot be found, the command stops with exit code 2.
 

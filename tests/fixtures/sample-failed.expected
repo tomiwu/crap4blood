@@ -1,0 +1,3 @@
+FILE            LINE  FUNCTION         CC   COV   CRAP
+src/main.blood    15  sample.untested   4  0.0%  20.00  FAIL
+FAIL 1/6 functions have CRAP >= 6.00

@@ -14,7 +14,7 @@ Blood project
 3. `src/lcov.blood` reads the coverage data.
 4. `src/ranges.blood` finds the line range of each function and calculates its coverage.
 5. `src/score.blood` calculates the CRAP score.
-6. `src/report.blood` makes the table or the JSON report, or a summary in one of these formats.
+6. `src/report.blood` selects and sorts the displayed functions. It makes the table or the JSON report, or a summary in one of these formats.
 7. `src/main.blood` writes the report and returns the exit code.
 
 Only `src/main.blood` does input and output. The other modules are pure.
