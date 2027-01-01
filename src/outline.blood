@@ -64,15 +64,14 @@ priv fn ancestors(file: str) -> Vec<str> {
 }
 
 priv fn first_occurrences(items: Vec<str>) -> Vec<str> {
-    [items[i].clone() for i in 0..items.len() if !items.slice(0, i).contains(items[i])]
+    [items[i].clone() for i in 0..items.len() if items.find_index { x => x == items[i] } == .Some(i)]
 }
 
-priv fn concat(a: Vec<str>, b: Vec<str>) -> Vec<str> {
-    [if i < a.len() { a[i].clone() } else { b[i - a.len()].clone() } for i in 0..a.len() + b.len()]
-}
-
+// Blood 0.0.25 has no flat_map, and `fold` borrows its accumulator, so a fold copies the list at each step.
 pub fn parent_dirs(defs: Vec<Def>) -> Vec<str> {
-    first_occurrences(defs.fold(Vec<str>.new()) { acc, d => concat(acc, ancestors(d.file)) })
+    let dirs: Vec<str> = []
+    for file in distinct_files(defs) { dirs.append_move(ancestors(file)) }
+    first_occurrences(dirs)
 }
 
 pub fn distinct_files(defs: Vec<Def>) -> Vec<str> {

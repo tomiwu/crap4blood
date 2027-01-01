@@ -11,10 +11,6 @@ pub struct Hit {
     hits: u64
 }
 
-priv fn root_prefix(root: str) -> str {
-    if root.ends_with("/") { root.clone() } else { "$root/" }
-}
-
 priv fn slashes(path: str, windows: bool) -> str {
     if windows { path.replace("\\", "/") } else { path.clone() }
 }
@@ -27,7 +23,7 @@ pub fn project_root(cwd: str, project: str, windows: bool) -> str {
 // The `..` parts go first, so `/root/../other/a` stays outside the root.
 pub fn normalize_path(path: str, root: str) -> str {
     let clean = std.path.normalize(std.path.join(root, path.replace("\\", "/")))
-    let prefix = root_prefix(root)
+    let prefix = if root.ends_with("/") { root.clone() } else { "$root/" }
     if clean.starts_with(prefix) { clean[prefix.len()..clean.len()].clone() } else { clean }
 }
 
