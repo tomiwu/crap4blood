@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Experimental support for native Windows x86-64 with `--lcov FILE`: CI tests it, and the release workflow tries to build a ZIP archive with a SHA-256 checksum.
+- The GitHub Action runs on Windows x86-64 with an LCOV file.
+
 ## [0.1.0] - 2027-01-01
 
 ### Added

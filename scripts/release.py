@@ -6,16 +6,19 @@ import hashlib
 import io
 import json
 import re
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import zipfile
 from datetime import date
 from pathlib import Path
 
 NUMBER = "(0|[1-9][0-9]*)"
 TAG = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}")
-TARGETS = ["linux-x86_64", "macos-arm64"]
+WINDOWS = "windows-x86_64"
+TARGETS = ["linux-x86_64", "macos-arm64", WINDOWS]
 SUMS = "SHA256SUMS.txt"
 API = "repos/{owner}/{repo}"
 
@@ -69,11 +72,19 @@ def check(tag, dry_run):
 
 
 def archive_name(tag, target):
-    return f"crap4blood-{tag}-{target}.tar.gz"
+    return f"crap4blood-{tag}-{target}.{'zip' if target == WINDOWS else 'tar.gz'}"
+
+
+def binary_name(target):
+    return "crap4blood.exe" if target == WINDOWS else "crap4blood"
+
+
+def archives(directory):
+    return sorted(path for path in Path(directory).rglob("*") if path.name.endswith((".tar.gz", ".zip")))
 
 
 def digests(directory):
-    return {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in Path(directory).rglob("*.tar.gz")}
+    return {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in archives(directory)}
 
 
 def sums_text(sums):
@@ -86,19 +97,31 @@ def parse_sums(text):
     return {line[2]: line[1] for line in lines}
 
 
+def write_tar(path, files):
+    with gzip.GzipFile(path, "wb", mtime=0) as packed, tarfile.open(fileobj=packed, mode="w") as tar:
+        for name, data, mode in files:
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), mode
+            tar.addfile(info, io.BytesIO(data))
+
+
+def write_zip(path, files):
+    with zipfile.ZipFile(path, "w") as packed:
+        for name, data, mode in files:
+            info = zipfile.ZipInfo(name)
+            info.create_system, info.external_attr = 3, (stat.S_IFREG | mode) << 16
+            packed.writestr(info, data, zipfile.ZIP_DEFLATED)
+
+
 def package(tag, target, binary, directory):
     """Write the archive and the checksums. The same input gives the same bytes."""
     printed = run(binary, "--version")
     require(printed == f"crap4blood {tag[1:]}\n", f"the binary prints {printed!r}, the tag is {tag}")
     out = Path(directory)
     out.mkdir(parents=True, exist_ok=True)
-    with gzip.GzipFile(out / archive_name(tag, target), "wb", mtime=0) as packed, tarfile.open(fileobj=packed, mode="w") as tar:
-        for name, source, mode in [("crap4blood", binary, 0o755), ("LICENSE", "LICENSE", 0o644)]:
-            data = Path(source).read_bytes()
-            info = tarfile.TarInfo(name)
-            info.size, info.mode = len(data), mode
-            tar.addfile(info, io.BytesIO(data))
-    (out / SUMS).write_text(sums_text(digests(out)), encoding="utf-8")
+    files = [(binary_name(target), Path(binary).read_bytes(), 0o755), ("LICENSE", Path("LICENSE").read_bytes(), 0o644)]
+    (write_zip if target == WINDOWS else write_tar)(out / archive_name(tag, target), files)
+    (out / SUMS).write_bytes(sums_text(digests(out)).encode())
 
 
 def releases():
@@ -141,7 +164,7 @@ def publish(tag, commit, directory):
     with tempfile.TemporaryDirectory() as tmp:
         sums_file = Path(tmp) / SUMS
         sums_file.write_text(sums_text(sums), encoding="utf-8")
-        missing = sorted(path for path in Path(directory).rglob("*.tar.gz") if path.name not in published)
+        missing = [path for path in archives(directory) if path.name not in published]
         # Only an incomplete upload or the checksum file can have the same name, so --clobber replaces no archive.
         for path in [*missing, *([sums_file] if sums != recorded else [])]:
             run("gh", "release", "upload", tag, str(path), "--clobber")

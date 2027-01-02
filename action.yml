@@ -12,7 +12,7 @@ inputs:
     description: The project directory that contains package.blood.
     default: '.'
   lcov:
-    description: An optional LCOV file. Without it, bloodwork runs the tests and measures the coverage.
+    description: An optional LCOV file. Without it, bloodwork runs the tests and measures the coverage. Necessary on Windows.
     default: ''
   threshold:
     description: A function with a score at or above this number fails. Empty selects the config file or the default.
@@ -36,25 +36,20 @@ inputs:
 outputs:
   exit-code:
     description: The exit code of crap4blood, 0, 1 or 2. It is 2 for each error of the Action.
-    value: ${{ steps.analyze.outputs.exit-code || '2' }}
+    value: ${{ steps.analyze.outputs.exit-code || steps.analyze-windows.outputs.exit-code || '2' }}
   failures:
     description: The number of functions that fail the gate. It is empty without a valid analysis.
-    value: ${{ steps.analyze.outputs.failures }}
+    value: ${{ steps.analyze.outputs.failures || steps.analyze-windows.outputs.failures }}
   sarif-file:
     description: The absolute path of the SARIF file, or an empty value.
-    value: ${{ steps.analyze.outputs.sarif-file }}
+    value: ${{ steps.analyze.outputs.sarif-file || steps.analyze-windows.outputs.sarif-file }}
 
 runs:
   using: composite
   steps:
-    - name: Stop on native Windows
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: |
-        Write-Output "::error::crap4blood has no binary for Windows/$env:RUNNER_ARCH. The supported platforms are Linux/X64 and macOS/ARM64. Use WSL2 or build crap4blood locally."
-        exit 1
     - name: Download crap4blood
       id: prepare
+      if: runner.os != 'Windows'
       shell: bash
       env:
         ACTION_REF: ${{ github.action_ref }}
@@ -68,9 +63,27 @@ runs:
         INPUT_SARIF: ${{ inputs.sarif }}
         INPUT_FAIL_ON_BREACH: ${{ inputs.fail-on-breach }}
       run: python3 "$GITHUB_ACTION_PATH/scripts/action.py" prepare
+    - name: Download crap4blood on Windows
+      id: prepare-windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        ACTION_REF: ${{ github.action_ref }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_LCOV: ${{ inputs.lcov }}
+        INPUT_THRESHOLD: ${{ inputs.threshold }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_SARIF: ${{ inputs.sarif }}
+        INPUT_FAIL_ON_BREACH: ${{ inputs.fail-on-breach }}
+      run: |
+        python "$env:GITHUB_ACTION_PATH/scripts/action.py" prepare
+        [Environment]::Exit($LASTEXITCODE)
     - uses: $/.github/actions/setup-blood
     - name: Install bloodwork
-      if: steps.prepare.outputs.bloodwork == 'true'
+      if: runner.os != 'Windows' && steps.prepare.outputs.bloodwork == 'true'
       shell: bash
       env:
         DIRECTORY: ${{ steps.prepare.outputs.directory }}
@@ -84,7 +97,17 @@ runs:
         echo "$DIRECTORY/bin" >>"$GITHUB_PATH"
     - name: Calculate the CRAP scores
       id: analyze
+      if: runner.os != 'Windows'
       shell: bash
       env:
         DIRECTORY: ${{ steps.prepare.outputs.directory }}
       run: python3 "$GITHUB_ACTION_PATH/scripts/action.py" analyze
+    - name: Calculate the CRAP scores on Windows
+      id: analyze-windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        DIRECTORY: ${{ steps.prepare-windows.outputs.directory }}
+      run: |
+        python "$env:GITHUB_ACTION_PATH/scripts/action.py" analyze
+        [Environment]::Exit($LASTEXITCODE)

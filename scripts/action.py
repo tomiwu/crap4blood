@@ -6,22 +6,23 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 import urllib.request
+import zipfile
 from pathlib import Path
 from urllib.parse import quote
 
-from release import SUMS, TAG, archive_name, require
+from release import SUMS, TAG, WINDOWS, archive_name, binary_name, require
 
 ROOT = Path(__file__).resolve().parent.parent
 RELEASES = "https://github.com/tomiwu/crap4blood/releases"
-TARGETS = {"Linux/X64": "linux-x86_64", "macOS/ARM64": "macos-arm64"}
+TARGETS = {"Linux/X64": "linux-x86_64", "macOS/ARM64": "macos-arm64", "Windows/X64": WINDOWS}
 INPUTS = ["version", "path", "lcov", "threshold", "format", "baseline", "config", "sarif", "fail-on-breach"]
 FORMATS = ["", "table", "json", "markdown", "github", "sarif"]
-MEMBERS = ["LICENSE", "crap4blood"]
 
 
 def command_data(text):
@@ -33,7 +34,7 @@ def command_property(text):
 
 
 def read_inputs(env):
-    inputs = {name: env["INPUT_" + name.upper().replace("-", "_")] for name in INPUTS}
+    inputs = {name: env.get("INPUT_" + name.upper().replace("-", "_"), "") for name in INPUTS}
     for name, value in inputs.items():
         require(not re.search(r"[\r\n]", value), f"the input {name} must not contain a line break")
     for name in ("sarif", "fail-on-breach"):
@@ -45,7 +46,7 @@ def read_inputs(env):
 
 def platform_target(system, machine):
     host = f"{system}/{machine}"
-    require(host in TARGETS, f"crap4blood has no binary for {host}. The supported platforms are {' and '.join(TARGETS)}. Build crap4blood locally")
+    require(host in TARGETS, f"crap4blood has no binary for {host}. The supported platforms are {', '.join(TARGETS)}. Build crap4blood locally")
     return TARGETS[host]
 
 
@@ -94,15 +95,26 @@ def verified_archive(releases, tag, target):
     return data
 
 
-def install(data, tag, directory):
-    """Extract the archive and return the path of the binary."""
+def tar_files(data):
+    """The name and the content of each member. The content of a member that is not a regular file is None."""
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
-        members = tar.getmembers()
-        expected = sorted(member.name for member in members) == MEMBERS and all(member.isreg() for member in members)
-        require(expected, f"the archive of {tag} has unexpected files")
-        for member in members:
-            (directory / member.name).write_bytes(tar.extractfile(member).read())
-    binary = directory / "crap4blood"
+        return [(member.name, tar.extractfile(member).read() if member.isreg() else None) for member in tar.getmembers()]
+
+
+def zip_files(data):
+    """The same as tar_files. `orig_filename` is the name before zipfile corrects it."""
+    with zipfile.ZipFile(io.BytesIO(data)) as packed:
+        return [(info.orig_filename, packed.read(info) if stat.S_ISREG(info.external_attr >> 16) else None) for info in packed.infolist()]
+
+
+def install(data, tag, target, directory):
+    """Extract the archive and return the path of the binary."""
+    files = (zip_files if target == WINDOWS else tar_files)(data)
+    expected = sorted(name for name, _ in files) == ["LICENSE", binary_name(target)] and all(content is not None for _, content in files)
+    require(expected, f"the archive of {tag} has unexpected files")
+    for name, content in files:
+        (directory / name).write_bytes(content)
+    binary = directory / binary_name(target)
     binary.chmod(0o755)
     printed = subprocess.run([binary, "--version"], stdout=subprocess.PIPE, encoding="utf-8").stdout
     require(printed == f"crap4blood {tag[1:]}\n", f"the binary of {tag} does not run or has a different version: {printed!r}")
@@ -141,7 +153,7 @@ def cli_arguments(inputs):
 
 
 def write_outputs(env, outputs):
-    with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as file:
+    with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8", newline="\n") as file:
         file.writelines(f"{name}={value}\n" for name, value in outputs.items())
 
 
@@ -150,12 +162,14 @@ def prepare(env):
     inputs = read_inputs(env)
     target = platform_target(env["RUNNER_OS"], env["RUNNER_ARCH"])
     releases = release_url(env.get("CRAP4BLOOD_TEST_RELEASE_URL"))
-    tag = resolve_tag(inputs["version"], env["ACTION_REF"], (ROOT / "package.blood").read_text(encoding="utf-8"), releases)
-    directory = Path(tempfile.mkdtemp(prefix="crap4blood-", dir=env["RUNNER_TEMP"]))
-    binary = install(verified_archive(releases, tag, target), tag, directory)
     project = Path(inputs["path"] or ".").resolve()
     file = Path(inputs["config"] or project / "crap4blood.json")
     config = read_config(file) if inputs["config"] or file.exists() else {}
+    bloodwork = needs_bloodwork(inputs["lcov"], config)
+    require(not (bloodwork and target == WINDOWS), "bloodwork does not run on Windows. Set the input lcov to an LCOV file")
+    tag = resolve_tag(inputs["version"], env.get("ACTION_REF", ""), (ROOT / "package.blood").read_text(encoding="utf-8"), releases)
+    directory = Path(tempfile.mkdtemp(prefix="crap4blood-", dir=env["RUNNER_TEMP"]))
+    binary = install(verified_archive(releases, tag, target), tag, target, directory)
     report_format = inputs["format"] or (config or {}).get("format", "table")
     plan = {
         "command": [binary, *cli_arguments(inputs)],
@@ -164,10 +178,10 @@ def prepare(env):
         "sarif": inputs["sarif"] == "true" or report_format == "sarif",
         "fail_on_breach": inputs["fail-on-breach"] == "true",
         "prefix": repository_prefix(Path.cwd().resolve(), project),
-        "bloodwork": needs_bloodwork(inputs["lcov"], config),
+        "bloodwork": bloodwork,
     }
     (directory / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
-    write_outputs(env, {"directory": directory, "bloodwork": json.dumps(plan["bloodwork"])})
+    write_outputs(env, {"directory": directory, "bloodwork": json.dumps(bloodwork)})
     return 0
 
 
@@ -207,7 +221,7 @@ def analyze(env):
     sarif_file = directory / "crap4blood.sarif" if plan["sarif"] else ""
     if sarif_file:
         sarif = report if plan["format"] == "sarif" else from_repository_root(run("--format", "sarif")[1], "sarif", plan["prefix"])
-        sarif_file.write_text(sarif, encoding="utf-8")
+        sarif_file.write_bytes(sarif.encode())
     write_outputs(env, {"exit-code": code, "failures": failures, "sarif-file": sarif_file})
     return code if plan["fail_on_breach"] else 0
 
@@ -217,10 +231,12 @@ def main(argv):
     try:
         os.chdir(env["GITHUB_WORKSPACE"])
         return {"prepare": prepare, "analyze": analyze}[argv[0]](env)
-    except (ValueError, OSError, tarfile.TarError) as error:
+    except (ValueError, OSError, tarfile.TarError, zipfile.BadZipFile) as error:
         print(f"::error::{command_data(str(error))}", file=sys.stderr)
         return 2
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", newline="\n")
     sys.exit(main(sys.argv[1:]))

@@ -11,7 +11,7 @@ from update_pins import (
 OLD_COMMIT = "64d0f8ae65b8fe1141298f7d316a8340973706ba"
 NEW_COMMIT = "a" * 40
 MANIFEST = 'Package {\n    name: "x"\n    toolchain: "0.0.30"\n}\n'
-ACTION = "steps:\n  - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30\n"
+ACTION = "steps:\n  - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30\n    env:\n      WINDOWS_BLOOD_VERSION: 0.0.30\n"
 CONTAINER = (
     "# Blood 0.0.30, verified against the release checksums.\n"
     "ARG BLOOD_VERSION=0.0.30\nARG BLOOD_SHA256_X86_64=" + "1" * 64 + "\nARG BLOOD_SHA256_ARM64=" + "2" * 64 + "\n"
@@ -66,6 +66,7 @@ class UpdatePinsTest(unittest.TestCase):
         self.assertIn('toolchain: "0.0.31"', out["package.blood"])
         self.assertIn('toolchain: "0.0.31"', out["tests/sample/package.blood"])
         self.assertIn("setup-blood@v0.0.31", out[".github/actions/setup-blood/action.yml"])
+        self.assertIn("WINDOWS_BLOOD_VERSION: 0.0.31\n", out[".github/actions/setup-blood/action.yml"])
         container = out[".sandcastle/Containerfile"]
         for line in ["# Blood 0.0.31, verified", "ARG BLOOD_VERSION=0.0.31", "X86_64=" + "3" * 64, "ARM64=" + "4" * 64]:
             self.assertIn(line, container)
@@ -93,6 +94,11 @@ class UpdatePinsTest(unittest.TestCase):
         self.assertRaises(ValueError, apply_pins, {**TEXTS, "README.md": "no pin\n"}, blood="0.0.31",
                           x86_sha="3" * 64, arm_sha="4" * 64)
         self.assertRaises(ValueError, apply_pins, {**TEXTS, "scripts/install-bloodwork.sh": ""}, bloodwork=NEW_COMMIT)
+
+    def test_apply_fails_when_the_windows_pin_is_missing(self):
+        path = ".github/actions/setup-blood/action.yml"
+        texts = {**TEXTS, path: ACTION.replace("WINDOWS_BLOOD_VERSION", "OTHER")}
+        self.assertRaises(ValueError, apply_pins, texts, blood="0.0.31", x86_sha="3" * 64, arm_sha="4" * 64)
 
     def test_apply_needs_both_checksums_and_a_real_commit(self):
         self.assertRaises(ValueError, apply_pins, TEXTS, blood="0.0.31")

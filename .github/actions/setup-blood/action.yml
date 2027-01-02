@@ -3,4 +3,37 @@ description: Install the pinned Blood toolchain. The update workflow changes thi
 runs:
   using: composite
   steps:
-    - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30
+    - if: runner.os != 'Windows'
+      uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30
+    - name: Select the Blood version for Windows
+      id: windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        WINDOWS_BLOOD_VERSION: 0.0.30
+      run: |
+        "version=$env:WINDOWS_BLOOD_VERSION" >> $env:GITHUB_OUTPUT
+        "$env:LOCALAPPDATA\Programs\Blood\bin" >> $env:GITHUB_PATH
+    - name: Cache Blood on Windows
+      if: runner.os == 'Windows'
+      uses: actions/cache@v6
+      with:
+        path: ~/AppData/Local/Programs/Blood
+        key: crap4blood-blood-${{ runner.os }}-${{ runner.arch }}-${{ steps.windows.outputs.version }}
+    # The value "local" stops a toolchain pin of the caller's project from selecting a different compiler.
+    - name: Install Blood on Windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        BLOOD_TOOLCHAIN: local
+        BLOOD_VERSION: ${{ steps.windows.outputs.version }}
+      run: |
+        $blood = "$env:LOCALAPPDATA\Programs\Blood\bin\blood.exe"
+        function Test-Blood { (Test-Path $blood) -and "$(& $blood --version)".StartsWith("blood $env:BLOOD_VERSION ") }
+        if (-not (Test-Blood)) {
+          $installer = "$env:RUNNER_TEMP\install-blood.ps1"
+          Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$env:BLOOD_VERSION/tools/install/install.ps1" -OutFile $installer
+          & $installer -Version $env:BLOOD_VERSION -NoPathUpdate
+        }
+        if (-not (Test-Blood)) { throw "blood --version does not report the pinned version $env:BLOOD_VERSION" }
+        & $blood --version

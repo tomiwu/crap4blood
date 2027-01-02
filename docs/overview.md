@@ -34,21 +34,27 @@ The main package loads only `src/`. `tests/sample/` is a separate package. Run i
 
 ```text
 validate --+--> build-linux --> release (publish, move v0) --+--> publish-macos
-           |                                                 |
-           +--> build-macos (can fail) ----------------------+
+           |                                                 +--> publish-windows
+           |
+           +--> build-macos (can fail) ----> publish-macos
+           +--> build-windows (can fail) --> publish-windows
 ```
 
-`scripts/check_repo.py` permits macOS and `continue-on-error` only in the job `build-macos` of this workflow. It also checks that `release` does not wait for this job.
+`scripts/check_repo.py` permits macOS only in the job `build-macos` of this workflow, and `continue-on-error` only in the jobs `build-macos` and `build-windows`. It also checks that only `publish-macos` waits for `build-macos`, and only `publish-windows` waits for `build-windows`.
 
 ## GitHub Action
 
 `action.yml` is a composite Action for other repositories. `scripts/action.py` has the logic.
 
 ```text
-prepare (inputs, version, download, checksum) --> setup-blood --> bloodwork (only without LCOV) --> analyze (report, failures, SARIF)
+prepare (inputs, version, download, checksum) --> setup-blood --> bloodwork (only without LCOV, not on Windows) --> analyze (report, failures, SARIF)
 ```
 
-`analyze` runs the command two or three times: for the report, for the number of failures and for SARIF. `scripts/action-bin/bloodwork` keeps the LCOV file of the first run, so that the tests of the project run only once. `.github/workflows/action-test.yml` tests the Action of the current commit with a local release server.
+`analyze` runs the command two or three times: for the report, for the number of failures and for SARIF. `scripts/action-bin/bloodwork` keeps the LCOV file of the first run, so that the tests of the project run only once. `.github/workflows/action-test.yml` tests the Action of the current commit with a local release server, on Linux and on Windows.
+
+## Windows
+
+`.github/actions/setup-blood/action.yml` installs Blood on all platforms. CI, the releases and the Action use it. On Windows, it has its own version pin and runs the PowerShell installer of Blood. `scripts/e2e_windows.py` is the smoke test for a Windows binary. `scripts/e2e.sh` also runs it on Linux. The jobs on Windows are not required checks.
 
 ## Repository gate
 
