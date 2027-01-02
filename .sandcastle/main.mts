@@ -797,8 +797,8 @@ async function waitCi(url: string): Promise<boolean> {
 }
 // ---------------------------------------------------------------------------
 // Merge policy (owner standing merge permission):
-// - The loop squash-merges a PR when all 5 required checks are green
-//   (check, lint, test, build, crap). It never uses an admin
+// - The loop squash-merges a PR when the required check gate is green
+//   It never uses an admin
 //   merge and never merges a red PR.
 // - If CI stays red after the fix attempts, the PR gets the label
 //   "needs-validation" and the loop posts ci_failed. The issue stays open and
@@ -906,7 +906,7 @@ function notifyPrReady(url: string, issueNumber: number): void {
 }
 
 // crap4blood required Actions jobs (branch protection on main). No hardcoded foreign jobs.
-const REQUIRED_CI_JOBS = ["check", "lint", "test", "build", "crap"];
+const REQUIRED_CI_JOBS = ["gate"];
 
 function prIsMerged(url: string): boolean {
   const r = spawnSync(

@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_repo import (
     ROOT, MAX_COMMENT_LINES, PIN_FILES, check_blood_rules, check_e2e_wiring, check_env_sets, check_fixtures,
     check_production_comments, check_readme, check_required_checks, check_self_crap, check_text, check_version_pins,
-    job_text, scan_blood, check_test_wiring, check_dependency_automation, check_readme_dependencies, check_update_script, yaml_keys,
+    job_text, input_text, scan_blood, check_test_wiring, check_dependency_automation, check_readme_dependencies, check_update_script, yaml_keys,
     DEPENDABOT, UPDATE_BLOOD, AUTO_MERGE, PROTECT_PATH, SETUP_ACTION, UPDATE_SCRIPT, RELEASE,
     ACTION_TEST, EXPECTED_BREACH, DEMO_COMMANDS, DEMO_FILES, DEMO_GIF, MAX_DEMO_BYTES, check_demo,
 )
@@ -160,14 +160,17 @@ class CheckRepoTest(unittest.TestCase):
     def test_ci_workflow_violations(self):
         for old, new in [
             ("  crap:\n", "  other:\n"),
-            ("checkout@v7", "checkout@v6"),
             ("permissions:\n  contents: read\n", ""),
-            ("    steps:\n", "    steps:\n      - if: always()\n"),
-            ("blood lint", "blood lint || true"),
+            ("blood-ci.yml@v1", "blood-ci.yml@main"),
+            ("blood-ci.yml@v1", "blood-ci.yml@v2"),
+            ("lint-command: blood lint && python3 scripts/check_repo.py", "lint-command: blood lint"),
+            ("run-crap: false", "run-crap: true"),
+            ("  test-loop:\n    runs-on: ubuntu-24.04\n", "  test-loop:\n    runs-on: ubuntu-22.04\n"),
             ("        run: bash scripts/require-clang.sh\n", ""),
-            ("  lint:\n    runs-on: ubuntu-24.04\n", "  lint:\n    runs-on: ubuntu-22.04\n"),
-            ("  build:\n    runs-on: ubuntu-24.04\n", "  build:\n    runs-on: macos-15\n"),
-            ("  build:\n    runs-on: ubuntu-24.04\n", "  build:\n    runs-on: windows-latest\n"),
+            ("  crap:\n    timeout-minutes: 30\n", "  crap:\n    timeout-minutes: 30\n    if: always()\n"),
+            ("    if: always()\n", ""),
+            ("    needs: [ci, test-loop, crap, windows, action-test]\n", "    needs: [ci, test-loop, crap, windows]\n"),
+            ("    uses: ./.github/workflows/action-test.yml\n", "    uses: ./.github/workflows/other.yml\n"),
             ("  windows:\n", "  other:\n"),
             ("    timeout-minutes: 20\n", ""),
             ("    runs-on: windows-latest\n", "    runs-on: windows-latest\n    continue-on-error: true\n"),
@@ -175,10 +178,11 @@ class CheckRepoTest(unittest.TestCase):
             ("        run: blood test\n      - name: Run the binary", "        run: blood check\n      - name: Run the binary"),
             ("      - name: Report the DLLs", "      - run: bash scripts/install-bloodwork.sh x\n      - name: Report the DLLs"),
         ]:
-            with self.subTest(old=old):
+            with self.subTest(old=old, new=new):
+                self.assertIn(old, CI_TEXT)
                 self.assertTrue(check_text(CI, CI_TEXT.replace(old, new, 1)))
 
-    def test_ci_uses_only_the_linux_jobs(self):
+    def test_ci_uses_only_the_agreed_jobs(self):
         matrix = CI_TEXT.replace(
             "  crap:\n",
             "  crap:\n    strategy:\n      matrix:\n        os: [ubuntu-24.04]\n",
@@ -187,6 +191,8 @@ class CheckRepoTest(unittest.TestCase):
         self.assertTrue(check_text(CI, matrix))
         extra = CI_TEXT + "\n  platforms:\n    runs-on: ubuntu-24.04\n"
         self.assertTrue(check_text(CI, extra))
+        macos = CI_TEXT.replace("  test-loop:\n    runs-on: ubuntu-24.04\n", "  test-loop:\n    runs-on: macos-15\n", 1)
+        self.assertTrue(check_text(CI, macos))
 
     def test_no_workflow_uses_macos(self):
         for path in [CI, ".github/workflows/other.yml", ".github/workflows/other.yaml"]:
@@ -243,7 +249,7 @@ class CheckRepoTest(unittest.TestCase):
             ("    steps:\n", "    continue-on-error: true\n    steps:\n"),
             (EXPECTED_BREACH, EXPECTED_BREACH.replace("uses: ./", "run: exit 1")),
             ("steps.breach.outcome", "steps.breach.conclusion"),
-            ("  pull_request:\n", "  pull_request_target:\n"),
+            ("  workflow_call:\n", "  pull_request:\n"),
         ]:
             with self.subTest(new=new):
                 self.assertIn(old, text)
@@ -259,19 +265,15 @@ class CheckRepoTest(unittest.TestCase):
         protect = (ROOT / PROTECT).read_text(encoding="utf-8")
         loop = (ROOT / LOOP).read_text(encoding="utf-8")
         self.assertEqual(check_required_checks(CI_TEXT, protect, loop), [])
-        for old, new in [
-            ('"crap"', '"platforms"'),
-            ('"build", "crap"', '"build"'),
-            ("build crap; do", "build; do"),
-        ]:
-            with self.subTest(old=old):
-                self.assertTrue(check_required_checks(CI_TEXT, protect.replace(old, new, 1), loop))
-        extra = protect.replace("build crap; do", "build crap other; do")
-        self.assertTrue(check_required_checks(CI_TEXT, extra, loop))
-        self.assertTrue(check_required_checks(CI_TEXT, protect, loop.replace('"crap"', '"platforms"', 1)))
-        self.assertTrue(check_required_checks(CI_TEXT, protect, loop.replace(', "crap"', "", 1)))
-        two = CI_TEXT + "\n  other:\n    runs-on: ubuntu-24.04\n"
-        self.assertTrue(check_required_checks(two, protect, loop))
+        self.assertIn('"contexts": ["gate"]', protect)
+        self.assertIn('REQUIRED_CI_JOBS = ["gate"]', loop)
+        self.assertTrue(check_required_checks(CI_TEXT, protect.replace('"contexts": ["gate"]', '"contexts": ["gate", "crap"]', 1), loop))
+        self.assertTrue(check_required_checks(CI_TEXT, protect.replace('"contexts": ["gate"]', '"contexts": ["crap"]', 1), loop))
+        self.assertTrue(check_required_checks(CI_TEXT, protect.replace("for job in gate; do", "for job in check; do", 1), loop))
+        self.assertTrue(check_required_checks(CI_TEXT, protect.replace("for job in gate; do", "for job in gate crap; do", 1), loop))
+        self.assertTrue(check_required_checks(CI_TEXT, protect, loop.replace('REQUIRED_CI_JOBS = ["gate"]', 'REQUIRED_CI_JOBS = ["check", "lint"]', 1)))
+        self.assertTrue(check_required_checks(CI_TEXT, protect, loop.replace('REQUIRED_CI_JOBS = ["gate"]', 'REQUIRED_CI_JOBS = []', 1)))
+        self.assertTrue(check_required_checks(CI_TEXT.replace("  gate:\n", "  other:\n", 1), protect, loop))
         self.assertTrue(check_required_checks(CI_TEXT, "", loop))
         self.assertTrue(check_required_checks(CI_TEXT, protect, ""))
 
@@ -339,12 +341,13 @@ class CheckRepoTest(unittest.TestCase):
         self.assertTrue(check_e2e_wiring(both, "bash scripts/e2e.sh x\n", ci))
         self.assertTrue(check_e2e_wiring({"e2e-new.sh"}, pre, ci))
         self.assertTrue(check_e2e_wiring(both, pre, ci.replace("scripts/e2e-bloodwork.sh", "scripts/other.sh")))
-        test = job_text(ci, "test")
+        test = input_text(job_text(ci, "ci"), "test-command")
+        self.assertIn("scripts/e2e-bloodwork.sh", test)
         for name in ["scripts/e2e-bloodwork.sh", "scripts/install-bloodwork.sh"]:
             with self.subTest(name=name):
                 gone = ci.replace(test, test.replace(name, "scripts/none.sh"))
                 self.assertTrue(check_e2e_wiring(both, pre, gone))
-        build = job_text(ci, "build")
+        build = input_text(job_text(ci, "ci"), "build-command")
         self.assertIn("scripts/e2e.sh", build)
         gone = ci.replace(build, build.replace("scripts/e2e.sh", "scripts/none.sh"))
         self.assertTrue(check_e2e_wiring(both, pre, gone))
@@ -360,9 +363,9 @@ class CheckRepoTest(unittest.TestCase):
     def test_e2e_bloodwork_needs_bloodwork_in_the_test_job(self):
         pre = "bash scripts/e2e-bloodwork.sh x\n"
         ci = CI_TEXT
-        test_job = job_text(ci, "test")
+        test_job = input_text(job_text(ci, "ci"), "test-command")
         self.assertIn("scripts/e2e-bloodwork.sh", test_job)
-        self.assertNotIn("scripts/e2e-bloodwork.sh", job_text(ci, "build"))
+        self.assertNotIn("scripts/e2e-bloodwork.sh", input_text(job_text(ci, "ci"), "build-command"))
         moved = ci.replace(test_job, test_job.replace("scripts/install-bloodwork.sh", "scripts/none.sh"))
         self.assertTrue(check_e2e_wiring({"e2e-bloodwork.sh"}, pre, moved))
 

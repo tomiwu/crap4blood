@@ -59,3 +59,5 @@ prepare (inputs, version, download, checksum) --> setup-blood --> bloodwork (onl
 ## Repository gate
 
 `scripts/self-crap.sh` is the CRAP gate for this repository. It builds crap4blood into a temporary directory and runs the binary on this repository with threshold 6. The script fails when the binary fails or when the report has no functions. It needs `blood`, Clang and `bloodwork` on `PATH`. The CI job `crap` runs the script. See [ADR 0004](adr/0004-crap4blood-checks-itself.md).
+
+The CI workflow calls `tomiwu/actions/.github/workflows/blood-ci.yml@v1` for check, lint, test and build. The jobs `test-loop`, `crap`, `windows` and `action-test` stay in this repository. The job `gate` needs all of them. The only required check is `gate`.

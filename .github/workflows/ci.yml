@@ -10,21 +10,28 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-blood
-      - name: Install Clang and lld
-        run: sudo apt-get update && sudo apt-get install -y clang lld
-      - name: Require a supported Clang
-        run: bash scripts/require-clang.sh
-      - name: Check the package
-        run: blood check
-      - name: Check the sample package
-        run: (cd tests/sample && blood check)
+  ci:
+    uses: tomiwu/actions/.github/workflows/blood-ci.yml@v1
+    with:
+      extra-setup-command: sudo apt-get update && sudo apt-get install -y clang lld && bash scripts/require-clang.sh
+      check-command: blood check && (cd tests/sample && blood check)
+      lint-command: blood lint && python3 scripts/check_repo.py
+      test-command: |
+        blood test
+        (cd tests/sample && blood test)
+        python3 scripts/check_repo_test.py
+        python3 scripts/update_pins_test.py
+        python3 scripts/require_clang_test.py
+        python3 scripts/release_test.py
+        python3 scripts/action_test.py
+        bash scripts/install-bloodwork.sh "$RUNNER_TEMP/bin"
+        export PATH="$RUNNER_TEMP/bin:$PATH"
+        blood build crap4blood.main --release -o "$RUNNER_TEMP/crap4blood"
+        bash scripts/e2e-bloodwork.sh "$RUNNER_TEMP/crap4blood"
+      build-command: blood build crap4blood.main --release -o "$RUNNER_TEMP/crap4blood" && bash scripts/e2e.sh "$RUNNER_TEMP/crap4blood"
+      run-crap: false
 
-  lint:
+  test-loop:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -33,42 +40,6 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y clang lld
       - name: Require a supported Clang
         run: bash scripts/require-clang.sh
-      - name: Lint the package
-        run: blood lint
-      - name: Check the repository
-        run: python3 scripts/check_repo.py
-
-  test:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-blood
-      - name: Install Clang and lld
-        run: sudo apt-get update && sudo apt-get install -y clang lld
-      - name: Require a supported Clang
-        run: bash scripts/require-clang.sh
-      - name: Test the package
-        run: blood test
-      - name: Test the sample package
-        run: (cd tests/sample && blood test)
-      - name: Test the repository checks
-        run: python3 scripts/check_repo_test.py
-      - name: Test the pin updates
-        run: python3 scripts/update_pins_test.py
-      - name: Test the Clang check
-        run: python3 scripts/require_clang_test.py
-      - name: Test the release helper
-        run: python3 scripts/release_test.py
-      - name: Test the Action
-        run: python3 scripts/action_test.py
-      - name: Install bloodwork
-        run: |
-          bash scripts/install-bloodwork.sh "$RUNNER_TEMP/bin"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Build the release binary
-        run: blood build crap4blood.main --release -o "$RUNNER_TEMP/crap4blood"
-      - name: Run the binary with real bloodwork on the sample package
-        run: bash scripts/e2e-bloodwork.sh "$RUNNER_TEMP/crap4blood"
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -76,20 +47,6 @@ jobs:
         run: npm ci --prefix .sandcastle
       - name: Test the loop
         run: npm --prefix .sandcastle run test:loop
-
-  build:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-blood
-      - name: Install Clang and lld
-        run: sudo apt-get update && sudo apt-get install -y clang lld
-      - name: Require a supported Clang
-        run: bash scripts/require-clang.sh
-      - name: Build the release binary
-        run: blood build crap4blood.main --release -o "$RUNNER_TEMP/crap4blood"
-      - name: Run the binary on the sample package
-        run: bash scripts/e2e.sh "$RUNNER_TEMP/crap4blood"
 
   crap:
     timeout-minutes: 30
@@ -132,3 +89,17 @@ jobs:
           $names = $imports | Select-String '^\s*Name: (.+\.dll)$' | ForEach-Object { "- $($_.Matches[0].Groups[1].Value)" }
           if (-not $names) { throw 'llvm-readobj reported no DLL' }
           $names | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+
+  action-test:
+    uses: ./.github/workflows/action-test.yml
+
+  gate:
+    needs: [ci, test-loop, crap, windows, action-test]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fail unless every needed job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: '[[ "$RESULTS" =~ ^success( success)*$ ]]'

@@ -104,10 +104,10 @@ def check_production_comments(blood):
 
 
 CI_PATH = ".github/workflows/ci.yml"
-LINUX_JOBS = ["check", "lint", "test", "build", "crap"]
-REQUIRED_JOBS = [*LINUX_JOBS]
-# The owner can make this job required later. README.md explains how.
-OPTIONAL_JOBS = ["windows"]
+# The shared Blood workflow runs check, lint, test and build. The local jobs keep their own steps.
+SHARED_BLOOD_CI = "tomiwu/actions/.github/workflows/blood-ci.yml@v1"
+CI_JOBS = ["ci", "test-loop", "crap", "windows", "action-test", "gate"]
+REQUIRED_JOBS = ["gate"]
 REQUIRED_WORKFLOW_LINES = [
     "permissions:\n  contents: read\n",
     "  workflow_dispatch:\n",
@@ -115,12 +115,18 @@ REQUIRED_WORKFLOW_LINES = [
 ]
 SETUP_ACTION = ".github/actions/setup-blood/action.yml"
 SETUP_BLOOD = "uses: ./.github/actions/setup-blood\n"
-LINUX_STEPS = [
-    "    runs-on: ubuntu-24.04\n",
-    "uses: actions/checkout@v7",
+CLANG_STEPS = [
     SETUP_BLOOD,
     "run: sudo apt-get update && sudo apt-get install -y clang lld",
     "run: bash scripts/require-clang.sh",
+]
+LOCAL_LINUX_STEPS = ["    runs-on: ubuntu-24.04\n", "uses: actions/checkout@v7", *CLANG_STEPS]
+# The shared workflow must get the Clang setup and the commands of the old jobs.
+SHARED_CI_LINES = [
+    "sudo apt-get update && sudo apt-get install -y clang lld && bash scripts/require-clang.sh",
+    "check-command: blood check && (cd tests/sample && blood check)",
+    "lint-command: blood lint && python3 scripts/check_repo.py",
+    "run-crap: false",
 ]
 WINDOWS_STEPS = [
     "    runs-on: windows-latest\n",
@@ -143,21 +149,50 @@ def missing_steps(path, job, text, steps):
     return [f"{path}: job {job} must have {step.strip()!r}" for step in steps if step not in body]
 
 
+def needs_of(text, job):
+    m = re.search(r"^    needs:\s*\[([^\]]*)\]", job_text(text, job), re.M)
+    return [x.strip() for x in m.group(1).split(",") if x.strip()] if m else []
+
+
 def check_workflow(path, text):
-    errors = [f"{path}: job {job} is missing" for job in REQUIRED_JOBS if job not in job_names(text)]
-    errors += [f"{path}: job {job} is not allowed" for job in job_names(text) if job not in REQUIRED_JOBS + OPTIONAL_JOBS]
+    names = job_names(text)
+    errors = [f"{path}: job {job} is missing" for job in CI_JOBS if job not in names]
+    errors += [f"{path}: job {job} is not allowed" for job in names if job not in CI_JOBS]
+    if names and sorted(names) == sorted(CI_JOBS) and names != CI_JOBS:
+        errors.append(f"{path}: the jobs must be in this order: {CI_JOBS}")
     errors += [f"{path}: missing {line.strip()!r}" for line in REQUIRED_WORKFLOW_LINES if line not in text]
-    for job in LINUX_JOBS:
-        errors += missing_steps(path, job, text, LINUX_STEPS)
+    ci = job_text(text, "ci")
+    if f"uses: {SHARED_BLOOD_CI}\n" not in ci:
+        errors.append(f"{path}: job ci must call {SHARED_BLOOD_CI}, pinned to the major tag")
+    errors += [f"{path}: job ci must have {line.strip()!r}" for line in SHARED_CI_LINES if line not in ci]
+    for job in ("test-loop", "crap"):
+        errors += missing_steps(path, job, text, LOCAL_LINUX_STEPS)
+    for job in ("test-loop", "crap", "windows"):
         if "matrix" in job_text(text, job):
             errors.append(f"{path}: job {job} must not use a matrix, it changes the check name")
     errors += missing_steps(path, "windows", text, WINDOWS_STEPS)
     if "bloodwork" in job_text(text, "windows"):
         errors.append(f"{path}: bloodwork does not run on Windows")
+    if "    uses: ./.github/workflows/action-test.yml\n" not in job_text(text, "action-test"):
+        errors.append(f"{path}: job action-test must call ./.github/workflows/action-test.yml")
     if "setup-blood@v" in text:
         errors.append(f"{path}: use the local action {SETUP_ACTION}, the update workflow cannot change this file")
-    if re.search(r"^\s*(?:- )?if:|\|\| true|\bsecrets\.", text, re.M):
-        errors.append(f"{path}: conditional steps, '|| true' and secrets are not allowed")
+    for job in names:
+        body = job_text(text, job)
+        ifs = re.findall(r"^\s*(?:- )?if:.*$", body, re.M)
+        if job == "gate":
+            if [x.strip() for x in ifs] != ["if: always()"]:
+                errors.append(f"{path}: job gate must have exactly one if: always()")
+        elif ifs:
+            errors.append(f"{path}: job {job} must not use if:")
+    if re.search(r"\|\| true|\bsecrets\.", text, re.M):
+        errors.append(f"{path}: '|| true' and secrets are not allowed")
+    others = [job for job in names if job != "gate"]
+    if sorted(needs_of(text, "gate")) != sorted(others):
+        errors.append(f"{path}: job gate must need every other job: {others}")
+    for job in others:
+        if needs_of(text, job):
+            errors.append(f"{path}: only job gate can use needs")
     return errors
 
 
@@ -220,9 +255,15 @@ def without_expected_failures(text):
 
 # The end-to-end scripts that each job must run. e2e-bloodwork.sh needs bloodwork in the same job.
 JOB_SCRIPTS = {
-    "test": {"e2e-bloodwork.sh"},
-    "build": {"e2e.sh"},
+    "test-command": {"e2e-bloodwork.sh"},
+    "build-command": {"e2e.sh"},
 }
+
+
+def input_text(ci_job, key):
+    """The value of one input of the shared workflow call, with its block lines."""
+    m = re.search(rf"^      {key}:(.*(?:\n        .*)*)", ci_job, re.M)
+    return m.group(0) if m else ""
 
 
 def check_e2e_wiring(scripts, precommit_text, ci_text):
@@ -234,11 +275,11 @@ def check_e2e_wiring(scripts, precommit_text, ci_text):
         if f"scripts/{name}" not in ci_text:
             errors.append(f"{CI_PATH}: does not run scripts/{name}")
     for job, names in JOB_SCRIPTS.items():
-        text, wanted = job_text(ci_text, job), names & scripts
+        text, wanted = input_text(job_text(ci_text, "ci"), job), names & scripts
         missing = [name for name in sorted(wanted) if f"scripts/{name}" not in text]
-        errors += [f"{CI_PATH}: the {job} job must run scripts/{name}" for name in missing]
+        errors += [f"{CI_PATH}: the {job} input of job ci must run scripts/{name}" for name in missing]
         if "e2e-bloodwork.sh" in wanted and "scripts/install-bloodwork.sh" not in text:
-            errors.append(f"{CI_PATH}: the {job} job must install bloodwork")
+            errors.append(f"{CI_PATH}: the {job} input of job ci must install bloodwork")
     return errors
 
 
@@ -254,21 +295,23 @@ LOOP_JOBS = re.compile(r"^const REQUIRED_CI_JOBS = \[(.*?)\];", re.M | re.S)
 
 
 def check_required_checks(ci_text, protect_text, loop_text):
-    """The check names in the workflow, in scripts/protect-main.sh and in the loop must be the same."""
-    want = [job for job in job_names(ci_text) if job not in OPTIONAL_JOBS]
+    """The only required check is gate. The workflow, scripts/protect-main.sh and the loop must agree."""
+    want = REQUIRED_JOBS
     found = {
         "scripts/protect-main.sh contexts": PROTECT_CONTEXTS.search(protect_text),
         ".sandcastle/main.mts REQUIRED_CI_JOBS": LOOP_JOBS.search(loop_text),
     }
     errors = []
+    if "gate" not in job_names(ci_text):
+        errors.append(f"{CI_PATH}: job gate is missing")
     for name, m in found.items():
         have = re.findall(r'"([^"]+)"', m.group(1)) if m else None
         if have is None or sorted(have) != sorted(want):
-            errors.append(f"{name}: {have} are not the checks of the workflow: {want}")
+            errors.append(f"{name}: {have} are not the required checks: {want}")
     jobs = PROTECT_JOBS.search(protect_text)
     found_jobs = jobs.group(1).split() if jobs else None
     if found_jobs != want:
-        errors.append(f"scripts/protect-main.sh job check: {found_jobs} are not the required jobs of the workflow")
+        errors.append(f"scripts/protect-main.sh job check: {found_jobs} are not the required jobs: {want}")
     return errors
 
 
@@ -529,6 +572,11 @@ def check_text(path, text):
             errors.append(f"{path}: '|| true' is not allowed")
         if re.search(r"\bsecrets\.(?!GITHUB_TOKEN\b)", text):
             errors.append(f"{path}: only secrets.GITHUB_TOKEN is allowed")
+        if path == ACTION_TEST:
+            if "  workflow_call:" not in text:
+                errors.append(f"{path}: must have workflow_call, because ci.yml calls it")
+            if re.search(r"^  (pull_request|push):", text, re.M):
+                errors.append(f"{path}: must not run on pull_request or push, else it runs twice")
         if path == ".github/workflows/ci.yml":
             errors.extend(check_workflow(path, text))
         if path == RELEASE:
