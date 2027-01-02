@@ -548,13 +548,22 @@ bash scripts/precommit.sh
 
 `scripts/self-crap.sh` builds crap4blood and runs it on this repository. Every function must have a CRAP score below 6.
 
+### CI
+
+The CI workflow `.github/workflows/ci.yml` uses the shared workflows of [tomiwu/actions](https://github.com/tomiwu/actions) at the major tag `v1`.
+
+- Job `ci` calls `tomiwu/actions/.github/workflows/blood-ci.yml@v1`. It runs the old jobs `check`, `lint`, `test` and `build` with the same commands. The lint command also runs `scripts/check_repo.py`.
+- Job `test-loop` runs the loop tests with Node 22.
+- Job `crap` runs `scripts/self-crap.sh`.
+- Job `windows` runs the Windows checks.
+- Job `action-test` calls `.github/workflows/action-test.yml`. This workflow runs only when `ci.yml` calls it, so it does not run twice.
+- Job `gate` needs every other job and runs with `if: always()`. It fails unless every needed job succeeded.
+
+The branch protection of `main` requires only the check `gate`. `scripts/protect-main.sh`, `REQUIRED_CI_JOBS` in `.sandcastle/main.mts` and `scripts/check_repo.py` use the same name.
+
 ### Windows checks
 
-The CI job `windows` and the job `action-test-windows` of `.github/workflows/action-test.yml` run on native Windows. They are not required checks: the branch protection of `main` does not wait for them. To make `windows` required, the owner changes these places in one pull request and then runs `bash scripts/protect-main.sh`, which adds the check to the branch protection of `main`:
-
-- `scripts/protect-main.sh`: add `windows` to `contexts` and to the list of jobs.
-- `.sandcastle/main.mts`: add `windows` to `REQUIRED_CI_JOBS`.
-- `scripts/check_repo.py`: move `windows` from `OPTIONAL_JOBS` to `REQUIRED_JOBS`.
+The CI job `windows` and the job `action-test-windows` of `.github/workflows/action-test.yml` run on native Windows. They are not required checks by name, but job `gate` needs job `windows` and job `action-test`. If one of them fails, `gate` fails, and the pull request cannot merge.
 
 ### Record the demo again
 
