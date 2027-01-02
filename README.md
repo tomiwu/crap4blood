@@ -2,6 +2,8 @@
 
 crap4blood calculates the CRAP score of each function in a [Blood](https://blood-lang.org) project.
 
+![crap4blood demo in a terminal](docs/demo/demo.gif)
+
 ```text
 CRAP = cc² × (1 − cov)³ + cc
 ```
@@ -510,6 +512,18 @@ bash scripts/precommit.sh
 ```
 
 `scripts/self-crap.sh` builds crap4blood and runs it on this repository. Every function must have a CRAP score below 6.
+
+### Record the demo again
+
+The GIF at the top of this page is a recording of the real command on a copy of `tests/sample/`. Record it again when a new version changes the output:
+
+```sh
+bash scripts/record-demo.sh
+```
+
+The script builds crap4blood, plays [docs/demo/demo.tape](docs/demo/demo.tape) with [VHS](https://github.com/charmbracelet/vhs) 2.0.1 and replaces `docs/demo/demo.gif`. It needs Blood, Clang, bloodwork, `curl` and [FFmpeg](https://ffmpeg.org) on `PATH`. VHS also needs an installed monospace font, for example JetBrains Mono or DejaVu Sans Mono. If `vhs` 2.0.1 is not on `PATH`, the script downloads it to a temporary directory and checks its SHA-256. This download works on Linux x86-64 and macOS arm64.
+
+The tape waits for the expected output. If the output of a command changes, the recording stops with an error: change the tape and record again. Look at the new GIF before you commit it. `scripts/check_repo.py` checks that the GIF is smaller than 1 MB.
 
 See [docs/overview.md](docs/overview.md) and [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md).
 

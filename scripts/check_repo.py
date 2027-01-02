@@ -392,6 +392,40 @@ def check_readme_dependencies(text):
             if name not in section.group(1)]
 
 
+DEMO_GIF = "docs/demo/demo.gif"
+DEMO_TAPE = "docs/demo/demo.tape"
+RECORD_DEMO = "scripts/record-demo.sh"
+DEMO_FILES = ["README.md", DEMO_TAPE, DEMO_GIF, RECORD_DEMO]
+MAX_DEMO_BYTES = 1_000_000
+DEMO_COMMANDS = [
+    "crap4blood --version", "crap4blood", "echo $?", "crap4blood --summary", "crap4blood --top 3 --sort crap",
+    "crap4blood --format markdown", "crap4blood --write-baseline crap-baseline.json",
+    "crap4blood --baseline crap-baseline.json", "echo $?",
+]
+
+
+def check_demo(readme, tape, gif, script):
+    """The README shows a small GIF before its first section, and the tape types the commands in the correct order."""
+    contents = dict(zip(DEMO_FILES, (readme, tape, gif, script)))
+    errors = [f"{path}: is missing" for path, content in contents.items() if content is None]
+    text = (readme or b"").decode()
+    if readme is not None and not re.search(rf"!\[[^\]]+\]\({re.escape(DEMO_GIF)}\)", text.partition("\n## ")[0]):
+        errors.append(f"README.md: must show {DEMO_GIF} with alt text before the first section")
+    if readme is not None and "### Record the demo again" not in text:
+        errors.append("README.md: must have a section on how to record the demo again")
+    typed = re.findall(r'^Type "(.*)"$', (tape or b"").decode(), re.M)
+    if tape is not None and typed != DEMO_COMMANDS:
+        errors.append(f"{DEMO_TAPE}: the commands are {typed}, expected {DEMO_COMMANDS}")
+    if gif is not None and not gif.startswith(b"GIF8"):
+        errors.append(f"{DEMO_GIF}: is not a GIF")
+    if len(gif or b"") >= MAX_DEMO_BYTES:
+        errors.append(f"{DEMO_GIF}: {len(gif)} bytes, the size must be below {MAX_DEMO_BYTES}")
+    script_text = (script or b"").decode()
+    if script is not None and "sha256sum" in script_text and "shasum" not in script_text:
+        errors.append(f"{RECORD_DEMO}: the checksum must also work with shasum on macOS")
+    return errors
+
+
 # Fixtures that scripts/e2e.sh must not find.
 MISSING_ON_PURPOSE = {"none.lcov"}
 
@@ -504,6 +538,8 @@ def main():
     errors.extend(check_update_script(update_script.read_text(encoding="utf-8")) if update_script.is_file() else [f"{UPDATE_SCRIPT}: is missing"])
     if readme.is_file():
         errors.extend(check_readme_dependencies(readme.read_text(encoding="utf-8")))
+    demo = ((ROOT / f).read_bytes() if f in files and (ROOT / f).is_file() else None for f in DEMO_FILES)
+    errors.extend(check_demo(*demo))
     blood = {f: (ROOT / f).read_text(encoding="utf-8") for f in files if f.startswith("src/") and f.endswith(".blood")}
     errors.extend(check_env_sets(blood))
     errors.extend(check_production_comments(blood))
