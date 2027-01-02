@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Record docs/demo/demo.gif again: play docs/demo/demo.tape with the crap4blood of this commit on a copy of tests/sample.
-# It needs blood, Clang, bloodwork, curl and ffmpeg on PATH. It uses vhs from PATH only when it is the pinned version.
+# Record docs/demo/demo.gif again from docs/demo/demo.tape on a copy of tests/sample.
+# Needs blood, Clang, bloodwork, curl and ffmpeg. Uses vhs on PATH only when it is the pinned version.
 # VHS also needs an installed monospace font.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -31,9 +31,17 @@ if [[ "$(vhs --version 2>/dev/null)" != *" v$VHS_VERSION "* ]]; then
     Darwin-arm64) target=Darwin_arm64 sum="$VHS_SHA256_DARWIN_ARM64" ;;
     *) fail "install VHS $VHS_VERSION on PATH, the script has no download for this platform" ;;
   esac
+  command -v curl >/dev/null || fail "curl is not on PATH"
   curl -fsSL -o "$tmp/vhs.tar.gz" \
     "https://github.com/charmbracelet/vhs/releases/download/v$VHS_VERSION/vhs_${VHS_VERSION}_$target.tar.gz"
-  echo "$sum  $tmp/vhs.tar.gz" | sha256sum -c - >/dev/null || fail "the checksum of VHS is wrong"
+  if command -v sha256sum >/dev/null; then
+    checksum=(sha256sum -c -)
+  elif command -v shasum >/dev/null; then
+    checksum=(shasum -a 256 -c -)
+  else
+    fail "sha256sum or shasum is not on PATH"
+  fi
+  echo "$sum  $tmp/vhs.tar.gz" | "${checksum[@]}" >/dev/null || fail "the checksum of VHS is wrong"
   tar -xzf "$tmp/vhs.tar.gz" -C "$tmp/vhs" --strip-components 1
   mv "$tmp/vhs/vhs" "$tmp/bin/vhs"
 fi

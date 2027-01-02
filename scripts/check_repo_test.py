@@ -415,22 +415,29 @@ class DependencyAutomationTest(unittest.TestCase):
 
 
 class DemoTest(unittest.TestCase):
-    readme = f"# crap4blood\n\nText.\n\n![crap4blood demo in a terminal]({DEMO_GIF})\n\n## Requirements\n"
+    readme = (
+        f"# crap4blood\n\nText.\n\n![crap4blood demo in a terminal]({DEMO_GIF})\n\n"
+        "## Requirements\n\n### Record the demo again\n\nbash scripts/record-demo.sh\n"
+    )
     tape = "".join(f'Type "{command}"\nEnter\n' for command in DEMO_COMMANDS)
     gif = b"GIF89a" + bytes(10)
+    script = b"sha256sum\nshasum\n"
 
     def test_the_repository_has_a_demo(self):
         self.assertEqual(check_demo(*((ROOT / path).read_bytes() for path in DEMO_FILES)), [])
 
     def test_accepts_a_complete_demo(self):
-        self.assertEqual(check_demo(self.readme.encode(), self.tape.encode(), self.gif, b"script"), [])
+        self.assertEqual(check_demo(self.readme.encode(), self.tape.encode(), self.gif, self.script), [])
 
     def test_violations_are_detected(self):
-        files = [self.readme.encode(), self.tape.encode(), self.gif, b"script"]
+        files = [self.readme.encode(), self.tape.encode(), self.gif, self.script]
         cases = {
             "README.md is missing": (0, None),
-            "the demo is not at the top": (0, f"# crap4blood\n\n## Usage\n\n![demo]({DEMO_GIF})\n".encode()),
+            "the demo is not at the top": (
+                0, f"# crap4blood\n\n## Usage\n\n![demo]({DEMO_GIF})\n\n### Record the demo again\n".encode()
+            ),
             "the demo has no alt text": (0, self.readme.replace("crap4blood demo in a terminal", "").encode()),
+            "the README has no record section": (0, self.readme.replace("### Record the demo again", "").encode()),
             "the tape is missing": (1, None),
             "a command is missing": (1, self.tape.replace("--summary", "").encode()),
             "the order is different": (1, "".join(reversed(self.tape.splitlines(True))).encode()),
@@ -438,6 +445,7 @@ class DemoTest(unittest.TestCase):
             "the file is not a GIF": (2, b"PNG"),
             "the GIF is too large": (2, b"GIF89a" + bytes(MAX_DEMO_BYTES)),
             "the script is missing": (3, None),
+            "the checksum uses only sha256sum": (3, b"sha256sum -c -\n"),
         }
         for name, (index, content) in cases.items():
             with self.subTest(name):
