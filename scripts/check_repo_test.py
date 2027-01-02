@@ -10,7 +10,7 @@ from check_repo import (
     check_production_comments, check_readme, check_required_checks, check_self_crap, check_text, check_version_pins,
     job_text, scan_blood, check_test_wiring, check_dependency_automation, check_readme_dependencies, check_update_script, yaml_keys,
     DEPENDABOT, UPDATE_BLOOD, AUTO_MERGE, PROTECT_PATH, SETUP_ACTION, UPDATE_SCRIPT, RELEASE,
-    ACTION_TEST, EXPECTED_BREACH,
+    ACTION_TEST, EXPECTED_BREACH, DEMO_COMMANDS, DEMO_FILES, DEMO_GIF, MAX_DEMO_BYTES, check_demo,
 )
 
 CI = ".github/workflows/ci.yml"
@@ -412,6 +412,36 @@ class DependencyAutomationTest(unittest.TestCase):
                      "scripts/protect-main.sh", "scripts/build-image.sh", "scripts/start-loop.sh", "rebuild"]:
             with self.subTest(name=name):
                 self.assertTrue(check_readme_dependencies(readme.replace(name, "x")))
+
+
+class DemoTest(unittest.TestCase):
+    readme = f"# crap4blood\n\nText.\n\n![crap4blood demo in a terminal]({DEMO_GIF})\n\n## Requirements\n"
+    tape = "".join(f'Type "{command}"\nEnter\n' for command in DEMO_COMMANDS)
+    gif = b"GIF89a" + bytes(10)
+
+    def test_the_repository_has_a_demo(self):
+        self.assertEqual(check_demo(*((ROOT / path).read_bytes() for path in DEMO_FILES)), [])
+
+    def test_accepts_a_complete_demo(self):
+        self.assertEqual(check_demo(self.readme.encode(), self.tape.encode(), self.gif, b"script"), [])
+
+    def test_violations_are_detected(self):
+        files = [self.readme.encode(), self.tape.encode(), self.gif, b"script"]
+        cases = {
+            "README.md is missing": (0, None),
+            "the demo is not at the top": (0, f"# crap4blood\n\n## Usage\n\n![demo]({DEMO_GIF})\n".encode()),
+            "the demo has no alt text": (0, self.readme.replace("crap4blood demo in a terminal", "").encode()),
+            "the tape is missing": (1, None),
+            "a command is missing": (1, self.tape.replace("--summary", "").encode()),
+            "the order is different": (1, "".join(reversed(self.tape.splitlines(True))).encode()),
+            "the GIF is missing": (2, None),
+            "the file is not a GIF": (2, b"PNG"),
+            "the GIF is too large": (2, b"GIF89a" + bytes(MAX_DEMO_BYTES)),
+            "the script is missing": (3, None),
+        }
+        for name, (index, content) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(len(check_demo(*files[:index], content, *files[index + 1:])), 1)
 
 
 if __name__ == "__main__":
