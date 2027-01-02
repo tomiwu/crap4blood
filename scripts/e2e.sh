@@ -13,6 +13,9 @@ python3 -I scripts/e2e_baseline.py "$bin" >"$tmp/baseline.log" 2>&1 &
 baseline=$!
 python3 -I scripts/e2e_config.py "$bin" >"$tmp/config.log" 2>&1 &
 config=$!
+# This script also runs scripts/e2e_pwd.py: the tool gets the working directory from the operating system and does not need PWD.
+python3 -I scripts/e2e_windows.py "$bin" >"$tmp/windows.log" 2>&1 &
+windows=$!
 
 # expect_exit CODE NAME COMMAND...: run the command, compare the exit code.
 expect_exit() {
@@ -262,12 +265,12 @@ expect_exit 2 "invalid config, no bloodwork" env PATH="$tmp/none" "$bin" "$confi
 grep -q '^crap4blood: invalid config .*crap4blood.json: threshold needs' "$tmp/err" || { echo "e2e FAIL: no config error" >&2; exit 1; }
 expect_exit 0 "--version" "$bin" --version
 expect_exit 0 "--help" "$bin" --help
-# The tool gets the working directory from the operating system and does not need PWD.
-python3 -I scripts/e2e_pwd.py "$bin"
 # Symbolic links to the project in the project argument, the current directory and the LCOV paths.
 python3 -I scripts/e2e_symlink.py "$bin"
 wait "$baseline" || { cat "$tmp/baseline.log" >&2; exit 1; }
 cat "$tmp/baseline.log"
 wait "$config" || { cat "$tmp/config.log" >&2; exit 1; }
 cat "$tmp/config.log"
+wait "$windows" || { cat "$tmp/windows.log" >&2; exit 1; }
+cat "$tmp/windows.log"
 echo "e2e: all checks passed"

@@ -107,3 +107,28 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Check the CRAP score of every function
         run: scripts/self-crap.sh
+
+  windows:
+    timeout-minutes: 20
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-blood
+      - name: Build the release binary
+        run: blood build crap4blood.main --release -o "$env:RUNNER_TEMP\crap4blood.exe"
+      - name: Test the package
+        run: blood test
+      - name: Test the sample package
+        working-directory: tests/sample
+        run: blood test
+      - name: Run the binary on the sample package
+        run: python -I scripts/e2e_windows.py "$env:RUNNER_TEMP\crap4blood.exe"
+      - name: Report the DLLs that the binary needs
+        run: |
+          $imports = llvm-readobj --coff-imports "$env:RUNNER_TEMP\crap4blood.exe"
+          $names = $imports | Select-String '^\s*Name: (.+\.dll)$' | ForEach-Object { "- $($_.Matches[0].Groups[1].Value)" }
+          if (-not $names) { throw 'llvm-readobj reported no DLL' }
+          $names | Tee-Object -Append $env:GITHUB_STEP_SUMMARY

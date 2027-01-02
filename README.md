@@ -18,18 +18,27 @@ Status: in development. The command measures coverage with bloodwork, or reads a
 
 ## Platforms
 
-- Linux x86-64: supported and tested in CI.
-- macOS arm64 (macOS 15 or later on Apple Silicon): supported but not tested in CI; it is tested by hand. The release workflow tries to build a binary for it.
-- Linux arm64: Blood publishes a toolchain, and `install.sh` installs it. CI does not test this platform because `setup-blood` does not support it.
-- Windows x86-64 with WSL2: use the Linux build of Blood and bloodwork inside WSL2.
-- Native Windows 10/11 x86-64: Blood is experimental. CI does not test it because `setup-blood` does not support it. bloodwork does not run on native Windows, so use `--lcov FILE` with a UTF-8 LCOV file. Build with `blood build crap4blood.main --release -o crap4blood.exe`.
-- macOS on Intel (x86-64): Blood does not publish a toolchain for this host.
+| Platform | Support |
+|---|---|
+| Linux x86-64 | Supported and tested in CI. |
+| macOS arm64 (macOS 15 or later on Apple Silicon) | Supported but not tested in CI; it is tested by hand. The release workflow tries to build a binary for it. |
+| Linux arm64 | Blood publishes a toolchain, and `install.sh` installs it. CI does not test this platform because `setup-blood` does not support it. |
+| Windows x86-64 with WSL2 | Use the Linux build of Blood and bloodwork inside WSL2. |
+| native Windows 10/11 x86-64 | Support is experimental, as in Blood. CI tests it on `windows-latest` with `--lcov FILE`. The release workflow tries to build `crap4blood-vX.Y.Z-windows-x86_64.zip`. bloodwork [does not run on native Windows](https://github.com/gothammm/bloodwork/issues/1), so use `--lcov FILE` with a UTF-8 LCOV file. Build with `blood build crap4blood.main --release -o crap4blood.exe`. |
+| macOS on Intel (x86-64) | Blood does not publish a toolchain for this host. |
 
 ## Build
 
 ```sh
 blood build crap4blood.main --release -o crap4blood
 bash scripts/install-bloodwork.sh "$HOME/.local/bin"
+```
+
+On native Windows, install Blood with its [PowerShell installer](https://github.com/anomalyco/blood/blob/v0.0.30/tools/install/install.ps1). The build needs Clang, `lld-link`, MSVC and the Windows SDK:
+
+```powershell
+& .\install.ps1 -Version 0.0.30
+blood build crap4blood.main --release -o crap4blood.exe
 ```
 
 ## Usage
@@ -393,13 +402,25 @@ Without `lcov`, the Action installs Clang, lld and bloodwork when necessary, and
           lcov: coverage.info
 ```
 
+On native Windows x86-64, bloodwork does not run, so the Action needs an LCOV file. Set `lcov`, or set the key `lcov` in the config file. Without both, the Action stops with exit code 2 before it downloads anything, also with `fail-on-breach: false`.
+
+```yaml
+  crap-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: tomiwu/crap4blood@v0
+        with:
+          lcov: coverage.info
+```
+
 ### Action inputs
 
 | Input | Default | Meaning |
 |---|---|---|
 | `version` | empty | The crap4blood release: `vX.Y.Z`, `X.Y.Z` or `latest`. Empty selects the version of the Action. |
 | `path` | `.` | The project directory that contains `package.blood`. |
-| `lcov` | empty | An LCOV file for `--lcov`. |
+| `lcov` | empty | An LCOV file for `--lcov`. Necessary on Windows when the config file has no `lcov`. |
 | `threshold` | `6` | The value of `--threshold`. |
 | `format` | `github` | The report in the job log, as for `--format`: `table`, `json`, `markdown`, `github` or `sarif`. |
 | `baseline` | empty | A baseline file for `--baseline`. |
@@ -422,7 +443,8 @@ Without `lcov`, the Action installs Clang, lld and bloodwork when necessary, and
 
 - `tomiwu/crap4blood@v0` follows the newest `0.x` release. An exact tag, for example `tomiwu/crap4blood@v0.1.0`, always uses the same release.
 - If `version` selects a different release, Blood and bloodwork still have the versions that the Action pins.
-- Supported runners: Linux x86-64 with glibc 2.39 or later (`ubuntu-24.04`), and macOS 15 or later on Apple Silicon (`macos-15`), when the release has a macOS archive. Other runners stop with an error. On Windows, use WSL2 or a local build.
+- Supported runners: Linux x86-64 with glibc 2.39 or later (`ubuntu-24.04`), macOS 15 or later on Apple Silicon (`macos-15`), and Windows x86-64 (`windows-latest`, experimental, only with an LCOV file). macOS and Windows work only when the release has an archive for them. Release 0.1.0 has no Windows archive. Other runners, for example Windows arm64, stop with an error.
+- The Windows runner needs PowerShell 7 (`pwsh`) and Python 3 as `python`. GitHub-hosted runners have both.
 
 To list the Action on GitHub Marketplace, the owner opens `action.yml` on GitHub, selects "Draft a release", selects "Publish this Action to the GitHub Marketplace" and publishes the release by hand.
 
@@ -431,23 +453,24 @@ To list the Action on GitHub Marketplace, the owner opens `action.yml` on GitHub
 Two tools keep the dependencies up to date. Both make pull requests, and the branch protection on `main` stays on.
 
 - Dependabot (`.github/dependabot.yml`) updates the GitHub Actions and the npm packages of `.sandcastle` each week. It makes one pull request for each ecosystem for the minor and patch updates. It does not change `anomalyco/blood/*`.
-- `.github/workflows/update-blood.yml` runs each week and on `workflow_dispatch`. It reads the newest release of `anomalyco/blood` and the newest commit of `gothammm/bloodwork`. When one is newer than the pin, it opens one pull request on the branch `deps/blood-<version>`. The pull request changes the toolchain in the manifests, the version and the checksums in `.sandcastle/Containerfile`, the `setup-blood` version in `.github/actions/setup-blood/action.yml`, the Blood version in this README and the commit in `scripts/install-bloodwork.sh`. It does nothing when a pull request or a branch for the same versions exists. You must still update the Blood version in `docs/` by hand.
+- `.github/workflows/update-blood.yml` runs each week and on `workflow_dispatch`. It reads the newest release of `anomalyco/blood` and the newest commit of `gothammm/bloodwork`. When one is newer than the pin, it opens one pull request on the branch `deps/blood-<version>`. The pull request changes the toolchain in the manifests, the version and the checksums in `.sandcastle/Containerfile`, the `setup-blood` version and the Windows version in `.github/actions/setup-blood/action.yml`, the Blood version in this README and the commit in `scripts/install-bloodwork.sh`. It does nothing when a pull request or a branch for the same versions exists. You must still update the Blood version in `docs/` by hand.
 - `.github/workflows/auto-merge-deps.yml` enables squash auto-merge for the pull requests of `dependabot[bot]` and for the `deps/blood-*` branches of this repository. A pull request merges only when check, lint, test, build and crap pass. Nobody uses an admin merge.
 
-The workflows use only `GITHUB_TOKEN`. A push or a pull request from `GITHUB_TOKEN` does not start other workflows, so `scripts/update-blood.sh` starts CI with `gh workflow run ci.yml --ref <branch>` and starts the auto-merge workflow for the new pull request. For this reason `update-blood.yml` has `actions: write` in addition to `contents: write` and `pull-requests: write`. `GITHUB_TOKEN` cannot change a file in `.github/workflows`, so the `setup-blood` pin is in the local action `.github/actions/setup-blood/action.yml`. Run `bash scripts/protect-main.sh` once. It enables `allow_auto_merge` and lets `GITHUB_TOKEN` open pull requests.
+The workflows use only `GITHUB_TOKEN`. A push or a pull request from `GITHUB_TOKEN` does not start other workflows, so `scripts/update-blood.sh` starts CI with `gh workflow run ci.yml --ref <branch>` and starts the auto-merge workflow for the new pull request. For this reason `update-blood.yml` has `actions: write` in addition to `contents: write` and `pull-requests: write`. `GITHUB_TOKEN` cannot change a file in `.github/workflows`, so the `setup-blood` pin and the Windows pin are in the local action `.github/actions/setup-blood/action.yml`. Run `bash scripts/protect-main.sh` once. It enables `allow_auto_merge` and lets `GITHUB_TOKEN` open pull requests.
 
 After a Blood version bump merges, you must rebuild the container image of the loop with `bash scripts/build-image.sh`. `scripts/start-loop.sh` rebuilds only an image that does not run, so it keeps an old image with the old Blood version.
 
 ## Release
 
-A release has one archive for each platform and the file `SHA256SUMS.txt`. Each archive contains the executable `crap4blood` and `LICENSE`.
+A release has one archive for each platform and the file `SHA256SUMS.txt`. Each archive contains the executable `crap4blood` (`crap4blood.exe` on Windows) and `LICENSE`.
 
 | Archive | Requirements |
 |---|---|
 | `crap4blood-vX.Y.Z-linux-x86_64.tar.gz` | Linux x86-64 with glibc 2.39 or later, because the build uses Ubuntu 24.04. The binary needs no other shared library. |
 | `crap4blood-vX.Y.Z-macos-arm64.tar.gz` | macOS 15 or later on Apple Silicon. This archive can be missing. |
+| `crap4blood-vX.Y.Z-windows-x86_64.zip` | Windows 10/11 x86-64, experimental. The binary needs `VCRUNTIME140.dll` from the [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist), because Blood [links the C runtime dynamically](https://github.com/anomalyco/blood/issues/1470). This archive can be missing. |
 
-The binary also needs the `blood` and `bloodwork` commands. See [Requirements](#requirements).
+The binary also needs the `blood` command and, without `--lcov FILE`, the `bloodwork` command. See [Requirements](#requirements).
 
 ### Download and verify
 
@@ -460,6 +483,18 @@ tar -xzf "crap4blood-$tag-linux-x86_64.tar.gz"
 ```
 
 On macOS, use the pattern `'*macos-arm64.tar.gz'` and `shasum -a 256 --check --ignore-missing SHA256SUMS.txt`.
+
+On native Windows, use PowerShell:
+
+```powershell
+$tag = 'vX.Y.Z'
+$zip = "crap4blood-$tag-windows-x86_64.zip"
+gh release download $tag --repo tomiwu/crap4blood --pattern $zip --pattern SHA256SUMS.txt
+$digest = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+if ((Get-Content SHA256SUMS.txt) -notcontains "$digest  $zip") { throw 'The checksum is wrong.' }
+Expand-Archive $zip -DestinationPath .
+.\crap4blood.exe --version
+```
 
 ### Make a release
 
@@ -474,9 +509,9 @@ The first release must include the reusable GitHub Action. Do not push the first
    git push origin v0.1.0
    ```
 
-4. `.github/workflows/release.yml` does the rest. It checks the version and the changelog, builds the binaries, uploads the archives and the checksums, creates the GitHub Release and moves the tag `v0` to the newest `0.x` release. It adds the macOS archive later, when that build succeeds. A macOS failure does not change the Linux release.
+4. `.github/workflows/release.yml` does the rest. It checks the version and the changelog, builds the binaries, uploads the archives and the checksums, creates the GitHub Release and moves the tag `v0` to the newest `0.x` release. It adds the macOS archive and the Windows archive later, each one when its build succeeds. A failure on macOS or Windows does not change the Linux release or the other archive.
 
-Do not move a version tag. Do not enable immutable releases for this repository, because the workflow adds the macOS archive after the publication.
+Do not move a version tag. Do not enable immutable releases for this repository, because the workflow adds the macOS and Windows archives after the publication.
 
 ### Dry run and manual run
 
@@ -496,10 +531,10 @@ gh workflow run release.yml -f tag=v0.1.0 -f dry-run=false
 
 You can rerun a job or the complete workflow. A rerun adds only missing files. It never replaces an archive, moves a version tag or deletes a release. It stops with an error when the files of the release do not agree with the checksums. A rerun of an older release does not move `v0` back.
 
-To add a missing macOS archive, rerun the job `build-macos` of the release run. GitHub then also runs `publish-macos`. The run can be green although this job failed, so look at the job itself:
+To add a missing macOS or Windows archive, rerun the job `build-macos` or `build-windows` of the release run. GitHub then also runs `publish-macos` or `publish-windows`. The run can be green although this job failed, so look at the job itself:
 
 ```sh
-gh run view <run-id> --json jobs --jq '.jobs[] | select(.name == "build-macos") | .databaseId'
+gh run view <run-id> --json jobs --jq '.jobs[] | select(.name == "build-windows") | .databaseId'
 gh run rerun --job <job-id>
 ```
 
@@ -512,6 +547,14 @@ bash scripts/precommit.sh
 ```
 
 `scripts/self-crap.sh` builds crap4blood and runs it on this repository. Every function must have a CRAP score below 6.
+
+### Windows checks
+
+The CI job `windows` and the job `action-test-windows` of `.github/workflows/action-test.yml` run on native Windows. They are not required checks: the branch protection of `main` does not wait for them. To make `windows` required, the owner changes these places in one pull request and then runs `bash scripts/protect-main.sh`, which adds the check to the branch protection of `main`:
+
+- `scripts/protect-main.sh`: add `windows` to `contexts` and to the list of jobs.
+- `.sandcastle/main.mts`: add `windows` to `REQUIRED_CI_JOBS`.
+- `scripts/check_repo.py`: move `windows` from `OPTIONAL_JOBS` to `REQUIRED_JOBS`.
 
 ### Record the demo again
 

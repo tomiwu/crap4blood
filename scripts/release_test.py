@@ -8,17 +8,19 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_repo import RELEASE, ROOT, job_names, job_text, needed_jobs, yaml_keys
-from release import changelog_entry, next_v0, parse_sums, version_key
+from release import archive_name, changelog_entry, next_v0, parse_sums, version_key
 
 SCRIPT = ROOT / "scripts/release.py"
 WORKFLOW = (ROOT / RELEASE).read_text(encoding="utf-8")
 SUMS = "SHA256SUMS.txt"
 LINUX = "crap4blood-v0.1.0-linux-x86_64.tar.gz"
 MACOS = "crap4blood-v0.1.0-macos-arm64.tar.gz"
+WINDOWS = "crap4blood-v0.1.0-windows-x86_64.zip"
 CHANGELOG = """# Changelog
 
 ## [Unreleased]
@@ -192,7 +194,7 @@ class ScriptTest(unittest.TestCase):
         self.write_tool(binary, f"#!/bin/sh\necho 'crap4blood {tag[1:]}'\n# {target} {content}\n")
         directory = out or self.home / "dist" / target
         self.script("package", tag, target, binary, directory)
-        return directory / f"crap4blood-{tag}-{target}.tar.gz"
+        return directory / archive_name(tag, target)
 
     def publish(self, tag="v0.1.0", directory="dist", ok=True):
         return self.script("publish", tag, self.commits[tag], self.home / directory, ok=ok)
@@ -264,11 +266,23 @@ class ScriptTest(unittest.TestCase):
                 self.assertEqual((archive.parent / SUMS).read_bytes(), f"{digest}  {archive.name}\n".encode())
                 self.assertEqual(archive.read_bytes(), self.package(target).read_bytes())
 
+    def test_the_windows_archive_is_a_reproducible_zip(self):
+        archive = self.package("windows-x86_64")
+        self.assertEqual(archive.name, WINDOWS)
+        with zipfile.ZipFile(archive) as packed:
+            self.assertEqual([(i.filename, i.external_attr >> 16, i.create_system) for i in packed.infolist()],
+                             [("crap4blood.exe", 0o100755, 3), ("LICENSE", 0o100644, 3)])
+            self.assertEqual(packed.read("LICENSE"), b"invented license\n")
+        before = archive.read_bytes()
+        self.assertEqual((archive.parent / SUMS).read_bytes(), f"{hashlib.sha256(before).hexdigest()}  {WINDOWS}\n".encode())
+        os.utime(self.work / "LICENSE", (0, 0))
+        self.assertEqual(self.package("windows-x86_64").read_bytes(), before)
+
     def test_checksums_are_sorted_by_file_name(self):
-        both = self.home / "both"
-        self.package("macos-arm64", out=both)
-        self.package("linux-x86_64", out=both)
-        self.assertEqual(list(parse_sums((both / SUMS).read_text())), [LINUX, MACOS])
+        out = self.home / "all"
+        for target in ["windows-x86_64", "macos-arm64", "linux-x86_64"]:
+            self.package(target, out=out)
+        self.assertEqual(list(parse_sums((out / SUMS).read_text())), [LINUX, MACOS, WINDOWS])
 
     def test_package_rejects_a_binary_with_a_different_version(self):
         tool = self.home / "old"
@@ -298,19 +312,35 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual([Path(line.split()[3]).name for line in self.writes()], [MACOS, SUMS])
         self.assertEqual(self.sums(), {**before, MACOS: hashlib.sha256(self.asset(MACOS)).hexdigest()})
 
+    def test_macos_and_windows_can_be_published_in_any_order(self):
+        linux = self.package("linux-x86_64")
+        optional = {name: self.package(target, out=self.home / target / target) for name, target in [(MACOS, "macos-arm64"), (WINDOWS, "windows-x86_64")]}
+        want = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in [linux, *optional.values()]}
+        for order in [[MACOS, WINDOWS], [WINDOWS, MACOS]]:
+            with self.subTest(order=order):
+                (self.home / "gh.json").write_text("[]")
+                self.publish()
+                self.writes()
+                for name in order:
+                    for changed in [[name, SUMS], []]:
+                        self.publish(directory=optional[name].parent.parent)
+                        self.assertEqual([Path(line.split()[3]).name for line in self.writes()], changed)
+                self.assertEqual(self.sums(), want)
+                self.assertEqual(sorted(a["name"] for a in self.releases()[0]["assets"]), [SUMS, *sorted(want)])
+
     def test_a_rerun_completes_missing_files(self):
-        self.package("linux-x86_64")
-        self.package("macos-arm64")
+        for target in ["linux-x86_64", "macos-arm64", "windows-x86_64"]:
+            self.package(target)
         self.publish()
         complete = self.sums()
-        for kept in [[], [LINUX], [SUMS], [LINUX, MACOS], [LINUX, SUMS]]:
+        for kept in [[], [LINUX], [SUMS], [LINUX, MACOS], [LINUX, WINDOWS], [LINUX, SUMS], [LINUX, MACOS, SUMS]]:
             for draft in [True, False]:
                 with self.subTest(kept=kept, draft=draft):
                     self.keep_assets(*kept)
                     self.change_release(draft=draft)
                     self.publish()
                     self.assertEqual(self.sums(), complete)
-                    self.assertEqual(sorted(a["name"] for a in self.releases()[0]["assets"]), [SUMS, LINUX, MACOS])
+                    self.assertEqual(sorted(a["name"] for a in self.releases()[0]["assets"]), [SUMS, LINUX, MACOS, WINDOWS])
                     self.assertFalse(self.releases()[0]["draft"])
 
     def test_a_rerun_replaces_an_incomplete_upload(self):
@@ -400,19 +430,23 @@ class WorkflowTest(unittest.TestCase):
     def test_only_publication_jobs_can_write(self):
         self.assertEqual(yaml_keys(WORKFLOW, "permissions"), {"contents": "read"})
         writers = [job for job in job_names(WORKFLOW) if "contents: write" in job_text(WORKFLOW, job)]
-        self.assertEqual(writers, ["release", "publish-macos"])
+        self.assertEqual(writers, ["release", "publish-macos", "publish-windows"])
         self.assertIn("needs.validate.outputs.publish == 'true'", job_text(WORKFLOW, "release"))
         for job in writers:
             with self.subTest(job=job):
                 self.assertIn("    concurrency:\n      group: release-publication\n", job_text(WORKFLOW, job))
 
-    def test_the_linux_release_does_not_wait_for_macos(self):
+    def test_the_linux_release_does_not_wait_for_an_optional_platform(self):
         self.assertEqual(needed_jobs(WORKFLOW, "release"), {"validate", "build-linux"})
-        self.assertEqual(needed_jobs(WORKFLOW, "build-macos"), {"validate"})
-        self.assertLessEqual({"release", "build-macos"}, needed_jobs(WORKFLOW, "publish-macos"))
-        for line in ["    continue-on-error: true\n", "    timeout-minutes: 15\n", "    runs-on: macos-15\n"]:
-            with self.subTest(line=line):
-                self.assertIn(line, job_text(WORKFLOW, "build-macos"))
+        for name, runner, artifacts in [("macos", "macos-15", "macos-arm64"), ("windows", "windows-latest", "windows-x86_64")]:
+            build, publish = job_text(WORKFLOW, f"build-{name}"), job_text(WORKFLOW, f"publish-{name}")
+            self.assertEqual(needed_jobs(WORKFLOW, f"build-{name}"), {"validate"})
+            self.assertEqual(needed_jobs(WORKFLOW, f"publish-{name}"), {"validate", "build-linux", "release", f"build-{name}"})
+            for line in ["    continue-on-error: true\n", "    timeout-minutes: 15\n", f"    runs-on: {runner}\n"]:
+                with self.subTest(name=name, line=line):
+                    self.assertIn(line, build)
+            self.assertIn(f"needs.build-{name}.outputs.complete == 'true'", publish)
+            self.assertIn(f'pattern: "{{linux-x86_64,{artifacts}}}"\n', publish)
 
     def test_shell_scripts_get_inputs_only_from_env(self):
         lines = WORKFLOW.splitlines()

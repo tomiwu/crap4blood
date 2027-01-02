@@ -106,6 +106,8 @@ def check_production_comments(blood):
 CI_PATH = ".github/workflows/ci.yml"
 LINUX_JOBS = ["check", "lint", "test", "build", "crap"]
 REQUIRED_JOBS = [*LINUX_JOBS]
+# The owner can make this job required later. README.md explains how.
+OPTIONAL_JOBS = ["windows"]
 REQUIRED_WORKFLOW_LINES = [
     "permissions:\n  contents: read\n",
     "  workflow_dispatch:\n",
@@ -120,6 +122,16 @@ LINUX_STEPS = [
     "run: sudo apt-get update && sudo apt-get install -y clang lld",
     "run: bash scripts/require-clang.sh",
 ]
+WINDOWS_STEPS = [
+    "    runs-on: windows-latest\n",
+    "    timeout-minutes: 20\n",
+    "        shell: pwsh\n",
+    "uses: actions/checkout@v7",
+    SETUP_BLOOD,
+    "      - name: Test the package\n        run: blood test\n",
+    "        working-directory: tests/sample\n        run: blood test\n",
+    "run: python -I scripts/e2e_windows.py ",
+]
 
 
 def job_names(text):
@@ -133,12 +145,15 @@ def missing_steps(path, job, text, steps):
 
 def check_workflow(path, text):
     errors = [f"{path}: job {job} is missing" for job in REQUIRED_JOBS if job not in job_names(text)]
-    errors += [f"{path}: job {job} is not allowed" for job in job_names(text) if job not in REQUIRED_JOBS]
+    errors += [f"{path}: job {job} is not allowed" for job in job_names(text) if job not in REQUIRED_JOBS + OPTIONAL_JOBS]
     errors += [f"{path}: missing {line.strip()!r}" for line in REQUIRED_WORKFLOW_LINES if line not in text]
     for job in LINUX_JOBS:
         errors += missing_steps(path, job, text, LINUX_STEPS)
         if "matrix" in job_text(text, job):
             errors.append(f"{path}: job {job} must not use a matrix, it changes the check name")
+    errors += missing_steps(path, "windows", text, WINDOWS_STEPS)
+    if "bloodwork" in job_text(text, "windows"):
+        errors.append(f"{path}: bloodwork does not run on Windows")
     if "setup-blood@v" in text:
         errors.append(f"{path}: use the local action {SETUP_ACTION}, the update workflow cannot change this file")
     if re.search(r"^\s*(?:- )?if:|\|\| true|\bsecrets\.", text, re.M):
@@ -153,8 +168,7 @@ def job_text(text, job):
 
 
 RELEASE = ".github/workflows/release.yml"
-MACOS_JOB = "build-macos"
-MACOS_JOB_LINES = ["    runs-on: macos-15\n", "    continue-on-error: true\n", "    timeout-minutes: 15\n"]
+OPTIONAL_RUNNERS = {"macos": "macos-15", "windows": "windows-latest"}
 
 
 def needed_jobs(text, job):
@@ -164,29 +178,44 @@ def needed_jobs(text, job):
     return direct.union(*(needed_jobs(text, name) for name in direct))
 
 
-def without_macos_job(text):
-    """The release workflow without its macOS build job and without the names of its two macOS jobs."""
-    return re.sub(r"\b(?:build|publish)-macos\b", "", text.replace(job_text(text, MACOS_JOB), ""))
+def without_optional_builds(text):
+    """The release workflow without its optional build jobs and without the names of its macOS jobs and its macOS archive."""
+    for name in OPTIONAL_RUNNERS:
+        text = text.replace(job_text(text, f"build-{name}"), "")
+    return re.sub(r"\b(?:(?:build|publish)-macos|macos-arm64)\b", "", text)
 
 
 def check_release_workflow(path, text):
-    """Only the macOS build can fail, it has a timeout, and the Linux release does not wait for it."""
-    errors = [f"{path}: job {job} is missing" for job in ("release", MACOS_JOB) if job not in job_names(text)]
-    errors += missing_steps(path, MACOS_JOB, text, MACOS_JOB_LINES)
-    if job_text(text, MACOS_JOB).count("continue-on-error:") > 1:
-        errors.append(f"{path}: a step of {MACOS_JOB} must not use continue-on-error")
-    if MACOS_JOB in needed_jobs(text, "release"):
-        errors.append(f"{path}: the Linux release must not depend on {MACOS_JOB}")
+    """Only an optional build can fail, it has a timeout, and only its own publication waits for it."""
+    errors = [f"{path}: job {job} is missing" for job in ("release", *(f"publish-{name}" for name in OPTIONAL_RUNNERS))
+              if job not in job_names(text)]
+    for name, runner in OPTIONAL_RUNNERS.items():
+        build = f"build-{name}"
+        lines = [f"    runs-on: {runner}\n", "    continue-on-error: true\n", "    timeout-minutes: 15\n"]
+        errors += missing_steps(path, build, text, lines)
+        if job_text(text, build).count("continue-on-error:") > 1:
+            errors.append(f"{path}: a step of {build} must not use continue-on-error")
+        errors += [f"{path}: {job} must not depend on {build}" for job in job_names(text)
+                   if job != f"publish-{name}" and build in needed_jobs(text, job)]
     return errors
 
 
 ACTION_TEST = ".github/workflows/action-test.yml"
 EXPECTED_BREACH = "        id: breach\n        continue-on-error: true\n        uses: ./\n"
+EXPECTED_FAILURES = {
+    "action-test": {"breach": EXPECTED_BREACH},
+    "action-test-windows": {"breach": EXPECTED_BREACH, "no-lcov": EXPECTED_BREACH.replace("breach", "no-lcov")},
+}
 
 
-def without_expected_breach(text):
-    """The Action test without its step that must fail. A later step must check the outcome of that step."""
-    return text.replace(EXPECTED_BREACH, "", 1) if "${{ steps.breach.outcome }}" in text else text
+def without_expected_failures(text):
+    """The Action test without its steps that must fail. A later step of the job must check the outcome of each one."""
+    for job, steps in EXPECTED_FAILURES.items():
+        body = job_text(text, job)
+        for name, step in steps.items():
+            if f"${{{{ steps.{name}.outcome }}}}" in body:
+                text = text.replace(body, body := body.replace(step, "", 1))
+    return text
 
 
 # The end-to-end scripts that each job must run. e2e-bloodwork.sh needs bloodwork in the same job.
@@ -226,7 +255,7 @@ LOOP_JOBS = re.compile(r"^const REQUIRED_CI_JOBS = \[(.*?)\];", re.M | re.S)
 
 def check_required_checks(ci_text, protect_text, loop_text):
     """The check names in the workflow, in scripts/protect-main.sh and in the loop must be the same."""
-    want = job_names(ci_text)
+    want = [job for job in job_names(ci_text) if job not in OPTIONAL_JOBS]
     found = {
         "scripts/protect-main.sh contexts": PROTECT_CONTEXTS.search(protect_text),
         ".sandcastle/main.mts REQUIRED_CI_JOBS": LOOP_JOBS.search(loop_text),
@@ -238,33 +267,35 @@ def check_required_checks(ci_text, protect_text, loop_text):
             errors.append(f"{name}: {have} are not the checks of the workflow: {want}")
     jobs = PROTECT_JOBS.search(protect_text)
     found_jobs = jobs.group(1).split() if jobs else None
-    if found_jobs != job_names(ci_text):
-        errors.append(f"scripts/protect-main.sh job check: {found_jobs} are not the jobs of the workflow")
+    if found_jobs != want:
+        errors.append(f"scripts/protect-main.sh job check: {found_jobs} are not the required jobs of the workflow")
     return errors
 
 
-PIN_PATTERNS = {
-    "package.blood": re.compile(r'^\s*toolchain:\s*"([^"]*)"', re.M),
-    "tests/sample/package.blood": re.compile(r'^\s*toolchain:\s*"([^"]*)"', re.M),
-    SETUP_ACTION: re.compile(r"setup-blood@v(\S+)"),
-    ".sandcastle/Containerfile": re.compile(r"^ARG BLOOD_VERSION=(\S+)", re.M),
-}
-PIN_FILES = list(PIN_PATTERNS)
+TOOLCHAIN = re.compile(r'^\s*toolchain:\s*"([^"]*)"', re.M)
+PIN_PATTERNS = [
+    ("package.blood", TOOLCHAIN),
+    ("tests/sample/package.blood", TOOLCHAIN),
+    (SETUP_ACTION, re.compile(r"setup-blood@v(\S+)")),
+    (SETUP_ACTION, re.compile(r"^\s*WINDOWS_BLOOD_VERSION:\s*(\S+)", re.M)),
+    (".sandcastle/Containerfile", re.compile(r"^ARG BLOOD_VERSION=(\S+)", re.M)),
+]
+PIN_FILES = sorted({path for path, _ in PIN_PATTERNS})
 
 
 def check_version_pins(texts):
     """Each manifest, each setup-blood reference and the container must pin the same Blood version."""
-    found = {path: sorted(set(PIN_PATTERNS[path].findall(texts.get(path, "")))) for path in PIN_FILES}
-    errors = [f"{path}: no Blood version pin" for path, pins in found.items() if not pins]
-    pins = {pin for values in found.values() for pin in values}
-    if len(pins) > 1:
-        errors.append(f"Blood version pins differ: {', '.join(f'{path} {pins}' for path, pins in found.items() if pins)}")
+    found = [(path, pattern, sorted(set(pattern.findall(texts.get(path, ""))))) for path, pattern in PIN_PATTERNS]
+    errors = [f"{path}: no Blood version pin for {pattern.pattern!r}" for path, pattern, pins in found if not pins]
+    if len({pin for _, _, pins in found for pin in pins}) > 1:
+        errors.append(f"Blood version pins differ: {', '.join(f'{path} {pins}' for path, _, pins in found if pins)}")
     return errors
 
 
 README_PLATFORMS = [
     "Linux x86-64", "macOS 15", "Apple Silicon", "Linux arm64", "install.sh", "WSL2", "native Windows",
     "--lcov FILE", "blood build crap4blood.main --release -o crap4blood.exe", "macOS on Intel",
+    "experimental", "windows-x86_64.zip",
 ]
 
 
@@ -475,6 +506,8 @@ def check_text(path, text):
             errors.append(f"{path}: side effects are allowed only in src/io.blood and src/main.blood")
         if path == "src/outline.blood" and re.search(r"\bSet\.new\s*\(", scan_blood(text)[0]):
             errors.append(f"{path}: first occurrences must not use a mutable Set")
+        if re.search(r'"/tmp["/]', text):
+            errors.append(f"{path}: use std.sys.temp_dir(), /tmp is not the temporary directory on Windows")
         if not is_test and '"PWD"' in text:
             errors.append(f"{path}: production code must not read the environment variable PWD")
         if not text.lstrip().startswith("namespace crap4blood") and not re.search(r"^namespace crap4blood\b", text, re.M):
@@ -482,8 +515,8 @@ def check_text(path, text):
     if path.startswith("scripts/e2e") and path.endswith(".py") and re.search(r"[\"']PATH[\"']\s*:", text):
         errors.append(f"{path}: an e2e script must not set PATH, the toolchain can be in another directory")
     if path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml")):
-        shared = without_macos_job(text) if path == RELEASE else text
-        required = without_expected_breach(shared) if path == ACTION_TEST else shared
+        shared = without_optional_builds(text) if path == RELEASE else text
+        required = without_expected_failures(shared) if path == ACTION_TEST else shared
         if re.search(r"macos", shared, re.I):
             errors.append(f"{path}: macOS is not tested in CI")
         if re.search(r"continue-on-error:\s*true", required):

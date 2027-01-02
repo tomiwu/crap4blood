@@ -16,6 +16,12 @@ fn setup_project() -> () needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.write_text("/p/src/a.blood", source_text())?
 }
 
+fn make_temp_dir() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.sys.temp_dir()
+    std.sys.Fs.make_dir_all(dir)?
+    dir
+}
+
 fn hits_of(lines: str) -> Vec<Hit> {
     parse_lcov("SF:src/a.blood\n${lines}end_of_record\n", "/p", .Posix) ?? []
 }
@@ -265,10 +271,10 @@ test "run_main with a project fails when blood map gives no JSON" {
 test "dispatch without --lcov fails when bloodwork writes no LCOV file and removes the temporary directory" {
     provide { TestHost } {
         setup_project()?
-        std.sys.Fs.make_dir_all("/tmp")?
+        let temp = make_temp_dir()?
         let r = try dispatch(["/p"])
         assert r is .Err(e) && e.message == "bloodwork wrote no LCOV file"
-        assert std.sys.Fs.list("/tmp")?.is_empty()
+        assert std.sys.Fs.list(temp)?.is_empty()
         assert std.sys.Stdio.Capture.stdout_text()? == ""
     }
 }
@@ -307,33 +313,34 @@ layer FakeBloodwork(code: u8, outline: str): std.sys.Process needs { std.sys.Fs 
 test "dispatch without --lcov measures the coverage, keeps stdout for the report and removes the directory" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(0, "") } {
         setup_project()?
-        std.sys.Fs.make_dir_all("/tmp")?
+        let temp = make_temp_dir()?
         let r = try dispatch(["/p"])
         assert r is .Err(e) && e.message.starts_with("invalid outline JSON")
         assert std.sys.Stdio.Capture.stderr_text()? == "bw out\nbw err\n"
         assert std.sys.Stdio.Capture.stdout_text()? == ""
-        assert std.sys.Fs.list("/tmp")?.is_empty()
+        assert std.sys.Fs.list(temp)?.is_empty()
     }
 }
 
 test "dispatch without --lcov reports bloodwork failures, shows its output and removes the directory" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(2, "") } {
         setup_project()?
-        std.sys.Fs.make_dir_all("/tmp")?
+        let temp = make_temp_dir()?
         let r = try dispatch(["/p"])
         assert r is .Err(e) && e.message == "bloodwork failed with exit code 2"
         assert std.sys.Stdio.Capture.stderr_text()? == "bw out\nbw err\n"
-        assert std.sys.Fs.list("/tmp")?.is_empty()
+        assert std.sys.Fs.list(temp)?.is_empty()
     }
 }
 
 test "dispatch without --lcov fails when the private directory exists and leaves it alone" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, FakeBloodwork(0, "") } {
         setup_project()?
-        std.sys.Fs.make_dir_all("/tmp/crap4blood-4242")?
+        let private = std.path.join(std.sys.temp_dir(), "crap4blood-4242")
+        std.sys.Fs.make_dir_all(private)?
         let r = try dispatch(["/p"])
-        assert r is .Err(e) && e.message == "cannot create the temporary directory /tmp/crap4blood-4242"
-        assert std.sys.Fs.exists("/tmp/crap4blood-4242")?
+        assert r is .Err(e) && e.message == "cannot create the temporary directory $private"
+        assert std.sys.Fs.exists(private)?
         assert std.sys.Stdio.Capture.stderr_text()? == ""
     }
 }
@@ -341,11 +348,11 @@ test "dispatch without --lcov fails when the private directory exists and leaves
 test "dispatch with --lcov does not run bloodwork" {
     provide { TestHost } {
         setup_project()?
-        std.sys.Fs.make_dir_all("/tmp")?
+        let temp = make_temp_dir()?
         std.sys.write_text("/p/ok.info", "SF:src/a.blood\nDA:3,1\nend_of_record\n")?
         let r = try dispatch(["/p", "--lcov", "/p/ok.info"])
         assert r is .Err(e) && e.message.starts_with("invalid outline JSON")
-        assert std.sys.Fs.list("/tmp")?.is_empty()
+        assert std.sys.Fs.list(temp)?.is_empty()
     }
 }
 
@@ -372,9 +379,9 @@ test "report does not match Windows coverage paths of another drive" {
     }
 }
 
-fn setup_uncovered() -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+fn setup_uncovered() -> () needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     setup_project()?
-    std.sys.Fs.make_dir_all("/tmp")?
+    let _ = make_temp_dir()?
     std.sys.write_text("/c.info", "SF:src/a.blood\nDA:3,1\nend_of_record\n")?
 }
 
@@ -460,7 +467,7 @@ test "the comparison rejects a function that the analysis has twice" {
     assert r is .Err(e) && e.message == "the analysis has the function p.f in a more than once"
 }
 
-fn setup_config(text: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+fn setup_config(text: str) -> () needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     setup_uncovered()?
     std.sys.Fs.make_dir_all("/c")?
     std.sys.write_text("/c/own.json", text)?

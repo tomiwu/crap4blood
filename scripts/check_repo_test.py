@@ -49,6 +49,14 @@ class CheckRepoTest(unittest.TestCase):
         self.assertEqual(check_text("scripts/e2e_pwd.py", 'env = dict(os.environ)'), [])
         self.assertEqual(check_text("scripts/other.py", bad), [])
 
+    def test_the_temporary_directory_comes_from_the_host(self):
+        for path in ["src/main_tests.blood", "src/io.blood"]:
+            for name in ["/tmp", "/tmp/crap4blood-4242"]:
+                with self.subTest(path=path, name=name):
+                    self.assertEqual(check_text(path, f'namespace crap4blood\nstd.sys.Fs.make_dir_all("{name}")?'),
+                                     [f"{path}: use std.sys.temp_dir(), /tmp is not the temporary directory on Windows"])
+        self.assertEqual(check_text("src/main_tests.blood", 'namespace crap4blood\nlet a = "/tmpl"'), [])
+
     def test_a_test_must_set_only_variables_that_src_reads(self):
         test = 'test "t" {\n    std.sys.Env.Test.set("PWD", "/")\n}'
         self.assertEqual(check_env_sets({"src/main_tests.blood": test, "src/main.blood": "namespace crap4blood"}),
@@ -159,6 +167,13 @@ class CheckRepoTest(unittest.TestCase):
             ("        run: bash scripts/require-clang.sh\n", ""),
             ("  lint:\n    runs-on: ubuntu-24.04\n", "  lint:\n    runs-on: ubuntu-22.04\n"),
             ("  build:\n    runs-on: ubuntu-24.04\n", "  build:\n    runs-on: macos-15\n"),
+            ("  build:\n    runs-on: ubuntu-24.04\n", "  build:\n    runs-on: windows-latest\n"),
+            ("  windows:\n", "  other:\n"),
+            ("    timeout-minutes: 20\n", ""),
+            ("    runs-on: windows-latest\n", "    runs-on: windows-latest\n    continue-on-error: true\n"),
+            ("scripts/e2e_windows.py", "scripts/other.py"),
+            ("        run: blood test\n      - name: Run the binary", "        run: blood check\n      - name: Run the binary"),
+            ("      - name: Report the DLLs", "      - run: bash scripts/install-bloodwork.sh x\n      - name: Report the DLLs"),
         ]:
             with self.subTest(old=old):
                 self.assertTrue(check_text(CI, CI_TEXT.replace(old, new, 1)))
@@ -180,13 +195,23 @@ class CheckRepoTest(unittest.TestCase):
                     text = CI_TEXT + f"\n  other:\n    runs-on: {runner}\n"
                     self.assertIn(f"{path}: macOS is not tested in CI", check_text(path, text))
 
-    def test_only_the_macos_release_job_can_fail(self):
+    def test_only_the_optional_release_jobs_can_fail(self):
         release = (ROOT / RELEASE).read_text(encoding="utf-8")
         self.assertEqual(check_text(RELEASE, release), [])
         self.assertTrue(check_text(".github/workflows/other.yml", release))
         optional = "    continue-on-error: true\n"
         macos = job_text(release, "build-macos")
+        windows = job_text(release, "build-windows")
         for old, new in [
+            (windows, windows.replace(optional, "")),
+            (windows, windows.replace("    timeout-minutes: 15\n", "")),
+            (windows, windows.replace("windows-latest", "windows-11-arm")),
+            (windows, windows.replace("    steps:\n", "    steps:\n      - continue-on-error: true\n")),
+            ("  build-windows:\n", "  other:\n"),
+            ("needs: [validate, build-linux]", "needs: [validate, build-linux, build-windows]"),
+            ("needs: [validate, release, build-windows]", "needs: [validate, release, build-windows, build-macos]"),
+            ("needs: [validate, release, build-macos]", "needs: [validate, release, build-macos, publish-windows]"),
+            ("needs: [validate, release, build-macos]", "needs: [validate, release, build-macos]\n    continue-on-error: true"),
             (macos, macos.replace(optional, "")),
             (macos, macos.replace("    timeout-minutes: 15\n", "")),
             (macos, macos.replace("macos-15", "macos-latest")),
@@ -211,6 +236,9 @@ class CheckRepoTest(unittest.TestCase):
         for old, new in [
             ("        id: breach\n", "        id: other\n"),
             (EXPECTED_BREACH, EXPECTED_BREACH * 2),
+            (EXPECTED_BREACH, EXPECTED_BREACH + EXPECTED_BREACH.replace("breach", "no-lcov")),
+            ("steps.no-lcov.outcome", "steps.no-lcov.conclusion"),
+            ("        id: permitted\n        uses: ./\n        with:\n          path: ${{", f"        id: permitted\n{optional}        uses: ./\n        with:\n          path: ${{{{"),
             ("        id: pass\n", f"        id: pass\n{optional}"),
             ("    steps:\n", "    continue-on-error: true\n    steps:\n"),
             (EXPECTED_BREACH, EXPECTED_BREACH.replace("uses: ./", "run: exit 1")),
@@ -255,7 +283,7 @@ class CheckRepoTest(unittest.TestCase):
             "Linux x86-64", "macOS 15", "Apple Silicon", "Linux arm64", "install.sh", "WSL2",
             "native Windows", "--lcov FILE", "crap4blood.exe", "macOS on Intel",
         ]
-        for name in names:
+        for name in [*names, "experimental", "windows-x86_64.zip"]:
             with self.subTest(name=name):
                 self.assertTrue(check_readme(readme.replace(name, "x")))
 
@@ -263,7 +291,7 @@ class CheckRepoTest(unittest.TestCase):
         texts = {
             "package.blood": 'Package {\n    toolchain: "0.0.30"\n}\n',
             "tests/sample/package.blood": 'Package {\n    toolchain: "0.0.30"\n}\n',
-            SETUP_ACTION: "uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30\n",
+            SETUP_ACTION: "uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30\n        WINDOWS_BLOOD_VERSION: 0.0.30\n",
             ".sandcastle/Containerfile": "ARG BLOOD_VERSION=0.0.30\n",
         }
         self.assertEqual(check_version_pins(texts), [])
@@ -271,6 +299,10 @@ class CheckRepoTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(check_version_pins({**texts, path: text.replace("0.0.30", "0.0.25")}))
                 self.assertTrue(check_version_pins({**texts, path: "no pin\n"}))
+        for pin in ["setup-blood@v0.0.30", "WINDOWS_BLOOD_VERSION: 0.0.30"]:
+            for new in [pin.replace("0.0.30", "0.0.29"), "other"]:
+                with self.subTest(pin=pin, new=new):
+                    self.assertTrue(check_version_pins({**texts, SETUP_ACTION: texts[SETUP_ACTION].replace(pin, new)}))
         two = texts[SETUP_ACTION] + texts[SETUP_ACTION].replace("0.0.30", "0.0.29")
         self.assertTrue(check_version_pins({**texts, SETUP_ACTION: two}))
         self.assertTrue(check_version_pins({}))

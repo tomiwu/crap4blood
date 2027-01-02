@@ -5,11 +5,14 @@ import io
 import json
 import os
 import re
+import stat
 import sys
 import tarfile
 import tempfile
 import unittest
 import urllib.error
+import warnings
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -23,6 +26,7 @@ SITE = "https://github.com/tomiwu/crap4blood/releases"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 MANIFEST = 'Package {\n    name: "crap4blood"\n    version: "0.1.0"\n}\n'
 DEFAULTS = {name: yaml_value(job_text(ACTION, name), "default") for name in yaml_keys(ACTION, "inputs")}
+WINDOWS = {"RUNNER_OS": "Windows", "RUNNER_ARCH": "X64"}
 SARIF = {"$schema": "s", "runs": [{"results": [{"locations": [{"physicalLocation": {"artifactLocation": {"uri": "src/a%20b.blood"}}}]}]}]}
 REPORTS = {
     "table": "src/main.blood FAIL\n", "json": '{"functions":[]}\n', "markdown": "| src/main.blood |\n",
@@ -73,6 +77,19 @@ def archive(members):
     return data.getvalue()
 
 
+def zip_archive(members):
+    """A ZIP archive of (name, mode) members."""
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as packed, warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for name, mode in members:
+            info = zipfile.ZipInfo("placeholder")
+            info.filename = info.orig_filename = name
+            info.create_system, info.external_attr = 3, mode << 16
+            packed.writestr(info, "/etc/passwd")
+    return data.getvalue()
+
+
 class ActionTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -87,10 +104,11 @@ class ActionTest(unittest.TestCase):
         write_program(self.tmp / "cli", FAKE_CLI)
         write_program(self.tmp / "tools/bloodwork", FAKE_BLOODWORK)
         os.chdir(ROOT)
-        for target in ["linux-x86_64", "macos-arm64"]:
+        for target in ["linux-x86_64", "macos-arm64", "windows-x86_64"]:
             package("v0.1.0", target, str(self.tmp / "cli"), self.tmp / "dist")
         self.files = {f"{SITE}/download/v0.1.0/{path.name}": path.read_bytes() for path in (self.tmp / "dist").iterdir()}
-        self.linux, self.sums = (f"{SITE}/download/v0.1.0/{name}" for name in (archive_name("v0.1.0", "linux-x86_64"), SUMS))
+        names = (archive_name("v0.1.0", "linux-x86_64"), archive_name("v0.1.0", "windows-x86_64"), SUMS)
+        self.linux, self.windows, self.sums = (f"{SITE}/download/v0.1.0/{name}" for name in names)
         self.latest = f"{SITE}/tag/v0.1.0"
         self.fetched = []
 
@@ -184,12 +202,16 @@ class DownloadTest(ActionTest):
         self.assertEqual(action.platform_target("Linux", "X64"), "linux-x86_64")
         self.assertEqual(self.run_action(RUNNER_OS="macOS", RUNNER_ARCH="ARM64")[0], 0)
         self.assertIn("macos-arm64", self.fetched[-1])
+        self.assertEqual(self.run_action({"sarif": "true"}, **WINDOWS)[0], 0)
+        self.assertEqual(self.fetched[-1], self.windows)
+        self.assertEqual(sorted(path.name for path in Path(self.prepared["directory"]).iterdir()),
+                         ["LICENSE", "crap4blood.exe", "crap4blood.sarif", "plan.json"])
 
     def test_rejects_other_platforms(self):
         self.fetched.clear()
-        for system, machine in [("Linux", "ARM64"), ("macOS", "X64"), ("Windows", "X64")]:
+        for system, machine in [("Linux", "ARM64"), ("macOS", "X64"), ("Windows", "ARM64")]:
             with self.subTest(system=system, machine=machine):
-                self.assert_stops(f"{system}/{machine}.*Linux/X64.*macOS/ARM64", RUNNER_OS=system, RUNNER_ARCH=machine)
+                self.assert_stops(f"{system}/{machine}.*Linux/X64.*macOS/ARM64.*Windows/X64", RUNNER_OS=system, RUNNER_ARCH=machine)
         self.assertEqual(self.fetched, [])
 
     def test_missing_release(self):
@@ -203,18 +225,21 @@ class DownloadTest(ActionTest):
         with mock.patch.object(self, "fetch", side_effect=urllib.error.URLError("timeout")):
             self.assert_stops("v0.1.0.*linux-x86_64.*timeout")
 
-    def test_missing_macos_archive(self):
+    def test_a_release_without_an_optional_archive(self):
         linux = {name: digest for name, digest in digests(self.tmp / "dist").items() if "linux" in name}
         self.files[self.sums] = sums_text(linux).encode()
         self.assert_stops("v0.1.0 has no archive for macos-arm64", RUNNER_OS="macOS", RUNNER_ARCH="ARM64")
+        self.assert_stops("v0.1.0 has no archive for windows-x86_64", **WINDOWS)
+        self.assertEqual(self.fetched, [self.sums] * 2)
 
     def test_duplicate_checksum(self):
         self.files[self.sums] *= 2
         self.assert_stops("2 entries")
 
     def test_wrong_checksum(self):
-        self.files[self.linux] += b"x"
-        self.assert_stops("wrong checksum")
+        for url, runner in [(self.linux, {}), (self.windows, WINDOWS)]:
+            self.files[url] += b"x"
+            self.assert_stops("wrong checksum", **runner)
 
     def test_unsafe_archives(self):
         files = [("crap4blood", tarfile.REGTYPE), ("LICENSE", tarfile.REGTYPE)]
@@ -227,6 +252,22 @@ class DownloadTest(ActionTest):
                 digest = action.hashlib.sha256(self.files[self.linux]).hexdigest()
                 self.files[self.sums] = sums_text({archive_name("v0.1.0", "linux-x86_64"): digest}).encode()
                 self.assert_stops("unexpected files")
+
+    def test_unsafe_zip_archives(self):
+        regular = stat.S_IFREG | 0o644
+        files = [("crap4blood.exe", regular), ("LICENSE", regular)]
+        broken = [b"no archive", self.files[self.linux]]
+        for number, data in enumerate([*broken, *map(zip_archive, [
+            [files[0]], [*files, ("../evil", regular)], [*files, ("other.dll", regular)], [files[0], *files], [("crap4blood", regular), files[1]],
+            [("C:\\crap4blood.exe", regular), files[1]], [("..\\crap4blood.exe", regular), files[1]], [("/crap4blood.exe", regular), files[1]],
+            [("crap4blood.exe", stat.S_IFLNK | 0o777), files[1]], [("crap4blood.exe/", stat.S_IFDIR | 0o755), files[1]],
+            [("crap4blood.exe\0.txt", regular), files[1]],
+        ])]):
+            with self.subTest(number=number):
+                self.files[self.windows] = data
+                digest = action.hashlib.sha256(data).hexdigest()
+                self.files[self.sums] = sums_text({archive_name("v0.1.0", "windows-x86_64"): digest}).encode()
+                self.assert_stops("" if data in broken else "unexpected files", **WINDOWS)
 
     def test_binary_with_a_different_version(self):
         for name in (archive_name("v0.2.0", "linux-x86_64"), SUMS):
@@ -296,6 +337,27 @@ class AnalysisTest(ActionTest):
                 self.assertEqual(self.prepared["bloodwork"], "false")
                 self.assertNotIn("--lcov", sum(self.runs(), []))
 
+    def test_windows_needs_an_lcov_file_before_the_download(self):
+        (self.workspace / "other.json").write_text('{"top": 3}')
+        for inputs in [{}, {"config": "other.json"}]:
+            for fail in ["true", "false"]:
+                with self.subTest(inputs=inputs, fail=fail):
+                    self.assert_stops("bloodwork does not run on Windows.*lcov", {"lcov": "", "fail-on-breach": fail, **inputs}, **WINDOWS)
+        self.assertEqual(self.fetched, [])
+
+    def test_windows_can_use_the_lcov_file_of_the_config(self):
+        (self.project / "crap4blood.json").write_text('{"lcov": "x.info"}')
+        self.assertEqual(self.run_action({"lcov": ""}, FAKE_CONFIG_LCOV="1", **WINDOWS)[0], 0)
+        self.assertEqual(self.prepared["bloodwork"], "false")
+
+    def test_an_absent_variable_is_an_empty_input(self):
+        """A shell on Windows can remove a variable that has an empty value."""
+        env = {f"INPUT_{name.upper().replace('-', '_')}": value for name, value in DEFAULTS.items() if value}
+        self.assertEqual(action.read_inputs(env), DEFAULTS)
+        with mock.patch.object(action, "resolve_tag", side_effect=ValueError("resolved")) as resolve:
+            self.assertRaisesRegex(ValueError, "resolved", action.prepare, {**env, "INPUT_LCOV": "x", **WINDOWS})
+        self.assertEqual(resolve.call_args[0][:2], ("", ""))
+
     def test_the_config_decides_about_bloodwork(self):
         for text, want in [('{"top": 3}', True), ('{"lcov": "x"}', False), ("{", False), ("[]", False), (None, False)]:
             with self.subTest(text=text):
@@ -358,23 +420,26 @@ class ActionFileTest(unittest.TestCase):
         self.assertEqual(DEFAULTS, {"version": "", "path": ".", "lcov": "", "threshold": "6", "format": "github", "baseline": "",
                                     "config": "", "sarif": "false", "fail-on-breach": "true"})
         self.assertEqual(set(yaml_keys(ACTION, "outputs")), {"exit-code", "failures", "sarif-file"})
-        self.assertIn("value: ${{ steps.analyze.outputs.exit-code || '2' }}\n", ACTION)
+        for output, default in [("exit-code", " || '2'"), ("failures", ""), ("sarif-file", "")]:
+            self.assertIn(f"value: ${{{{ steps.analyze.outputs.{output} || steps.analyze-windows.outputs.{output}{default} }}}}\n", ACTION)
         self.assertEqual(ACTION.count("description:"), 1 + len(DEFAULTS) + 3)
 
     def test_each_input_reaches_the_script(self):
         for name in DEFAULTS:
-            self.assertIn(f"INPUT_{name.upper().replace('-', '_')}: ${{{{ inputs.{name} }}}}\n", ACTION)
+            self.assertEqual(ACTION.count(f"INPUT_{name.upper().replace('-', '_')}: ${{{{ inputs.{name} }}}}\n"), 2)
 
     def test_steps(self):
         steps = re.split(r"^    - ", ACTION.partition("\n  steps:\n")[2], flags=re.M)[1:]
         scripts = [step for step in steps if "run:" in step]
-        self.assertEqual([yaml_value(step, "shell") for step in scripts], ["pwsh", "bash", "bash", "bash"])
+        self.assertEqual([yaml_value(step, "shell") for step in scripts], ["bash", "pwsh", "bash", "bash", "pwsh"])
         for step in scripts:
             self.assertNotIn("${{", step.partition("run:")[2])
             self.assertNotIn("eval", step)
-        self.assertIn("if: runner.os == 'Windows'", steps[0])
-        for word in ["Windows/$env:RUNNER_ARCH", "Linux/X64", "macOS/ARM64", "WSL2"]:
-            self.assertIn(word, steps[0])
+            windows = yaml_value(step, "shell") == "pwsh"
+            self.assertIn(f"if: runner.os {'==' if windows else '!='} 'Windows'", step)
+            self.assertEqual('python "$env:GITHUB_ACTION_PATH/scripts/action.py"' in step, windows)
+            # The runner changes each other exit code of a pwsh script to 1.
+            self.assertEqual(step.rstrip().endswith("[Environment]::Exit($LASTEXITCODE)"), windows)
         self.assertEqual([step.strip() for step in steps if "uses:" in step], ["uses: $/.github/actions/setup-blood"])
 
 

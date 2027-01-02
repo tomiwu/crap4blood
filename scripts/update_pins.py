@@ -14,7 +14,7 @@ TOOLCHAIN = re.compile(r'^\s*toolchain:\s*"(?P<pin>[^"]*)"', re.M)
 VERSION_PINS = {
     "package.blood": [TOOLCHAIN],
     "tests/sample/package.blood": [TOOLCHAIN],
-    ACTION: [re.compile(r"setup-blood@v(?P<pin>\S+)")],
+    ACTION: [re.compile(r"setup-blood@v(?P<pin>\S+)"), re.compile(r"^\s*WINDOWS_BLOOD_VERSION:\s*(?P<pin>\S+)", re.M)],
     CONTAINER: [re.compile(r"^ARG BLOOD_VERSION=(?P<pin>\S+)", re.M), re.compile(r"^# Blood (?P<pin>[\w.]+), verified", re.M)],
     "README.md": [re.compile(r"^- Blood (?P<pin>\S+)$", re.M)],
 }

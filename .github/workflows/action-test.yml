@@ -95,3 +95,93 @@ jobs:
           jq -e '.runs[0].results | length == 1' "$SARIF_FILE"
           diff -r tests/sample "$RUNNER_TEMP/sample copy"
           git diff --exit-code
+
+  action-test-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-blood
+      - name: Build the release binary
+        run: blood build crap4blood.main --release -o "$env:RUNNER_TEMP\crap4blood.exe"
+      - name: Package the release
+        run: |
+          $version = & "$env:RUNNER_TEMP\crap4blood.exe" --version
+          $tag = "v$($version.Split(' ')[1])"
+          "TAG=$tag" >> $env:GITHUB_ENV
+          python scripts/release.py package $tag windows-x86_64 "$env:RUNNER_TEMP\crap4blood.exe" "$env:RUNNER_TEMP\release\download\$tag"
+      - name: Serve the release from this computer
+        run: |
+          $url = 'http://127.0.0.1:8765'
+          Start-Process python -ArgumentList '-m http.server 8765 --bind 127.0.0.1' -WorkingDirectory "$env:RUNNER_TEMP\release"
+          "CRAP4BLOOD_TEST_RELEASE_URL=$url" >> $env:GITHUB_ENV
+          curl.exe -fsS --retry 10 --retry-delay 1 --retry-connrefused "$url/download/$env:TAG/SHA256SUMS.txt"
+
+      - name: Run the Action on a project that passes
+        id: pass
+        uses: ./
+        with:
+          path: tests/sample
+          lcov: tests/fixtures/sample-full.lcov
+          sarif: true
+      - name: Check the passing run
+        env:
+          RESULT: ${{ steps.pass.outcome }} ${{ steps.pass.outputs.exit-code }} ${{ steps.pass.outputs.failures }}
+          SARIF_FILE: ${{ steps.pass.outputs.sarif-file }}
+        run: |
+          Write-Output "$env:RESULT $env:SARIF_FILE"
+          $sarif = Get-Content -Raw $env:SARIF_FILE | ConvertFrom-Json
+          if ($env:RESULT -ne 'success 0 0' -or $sarif.version -ne '2.1.0' -or $sarif.runs[0].results.Count -ne 0) { exit 1 }
+
+      - name: Run the Action with an expected breach
+        id: breach
+        continue-on-error: true
+        uses: ./
+        with:
+          path: tests/sample
+          lcov: tests/fixtures/sample.lcov
+          sarif: true
+      - name: Check the expected breach
+        env:
+          RESULT: ${{ steps.breach.outcome }} ${{ steps.breach.outputs.exit-code }} ${{ steps.breach.outputs.failures }}
+          SARIF_FILE: ${{ steps.breach.outputs.sarif-file }}
+        run: |
+          Write-Output $env:RESULT
+          $uri = (Get-Content -Raw $env:SARIF_FILE | ConvertFrom-Json).runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri
+          if ($env:RESULT -ne 'failure 1 1' -or $uri -ne 'tests/sample/src/main.blood') { exit 1 }
+
+      - name: Copy the sample project
+        run: Copy-Item -Recurse tests/sample "$env:RUNNER_TEMP\sample copy"
+      - name: Run the Action with a permitted breach
+        id: permitted
+        uses: ./
+        with:
+          path: ${{ runner.temp }}\sample copy
+          lcov: tests/fixtures/sample.lcov
+          sarif: true
+          fail-on-breach: false
+      - name: Check the permitted breach
+        env:
+          RESULT: ${{ steps.permitted.outcome }} ${{ steps.permitted.outputs.exit-code }} ${{ steps.permitted.outputs.failures }}
+          SARIF_FILE: ${{ steps.permitted.outputs.sarif-file }}
+        run: |
+          Write-Output $env:RESULT
+          $uri = (Get-Content -Raw $env:SARIF_FILE | ConvertFrom-Json).runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri
+          if ($env:RESULT -ne 'success 1 1' -or $uri -ne 'src/main.blood') { exit 1 }
+
+      - name: Run the Action without an LCOV file
+        id: no-lcov
+        continue-on-error: true
+        uses: ./
+        with:
+          path: tests/sample
+          fail-on-breach: false
+      - name: Check the error for the missing LCOV file
+        env:
+          RESULT: ${{ steps.no-lcov.outcome }} ${{ steps.no-lcov.outputs.exit-code }} ${{ steps.no-lcov.outputs.failures }}
+        run: |
+          Write-Output $env:RESULT
+          if ($env:RESULT.Trim() -ne 'failure 2') { exit 1 }
